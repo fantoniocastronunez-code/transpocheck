@@ -99,7 +99,15 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
   const expenses = rawExpenses || [];
 
   const isAdminView = role === 'admin';
-  const myDriver = drivers.find(d => d.email === currentUserEmail);
+  const normalizedCurrentEmail = (currentUserEmail || '').trim().toLowerCase();
+  const matchingDrivers = normalizedCurrentEmail
+    ? drivers.filter(d => (d.email || '').trim().toLowerCase() === normalizedCurrentEmail)
+    : [];
+  const myDriver =
+    matchingDrivers.find(d => !d.isHidden && (d.role === 'super_admin' || d.role === 'admin' || d.role === 'part_time')) ||
+    matchingDrivers.find(d => d.photo) ||
+    matchingDrivers[0] ||
+    null;
   const [expenseTabMode, setExpenseTabMode] = useState('wallet'); // 'wallet' | 'trip_report'
   const [selectedDriverId, setSelectedDriverId] = useState(null);
   const [viewingReceipt, setViewingReceipt] = useState(null);
@@ -507,6 +515,7 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
       <main className="max-w-3xl mx-auto p-4 pt-20 sm:pt-24 pb-24">
         {expenseModeSwitcher}
         <TripExpensesView
+          key={`${isAdminView ? 'admin' : 'driver'}:${normalizedCurrentEmail || 'anon'}`}
           isAdminView={isAdminView}
           drivers={drivers}
           jobs={jobs}

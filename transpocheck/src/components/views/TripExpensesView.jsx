@@ -125,6 +125,7 @@ export default function TripExpensesView({
   const draftStorageKey = `trip_expense_draft_${normalizedUserEmail || 'default'}`;
 
   const [reports, setReports] = useState([]);
+  const [viajeJobs, setViajeJobs] = useState([]);
   const [subView, setSubView] = useState('editor'); // 'editor' | 'list'
   const [editingReportId, setEditingReportId] = useState(null);
   const [editingReportStatus, setEditingReportStatus] = useState('draft');
@@ -174,9 +175,17 @@ export default function TripExpensesView({
   const activeQueryKey = !db ? null : (isAdminView ? 'admin' : (normalizedUserEmail ? `driver:${normalizedUserEmail}` : null));
   const loadingReports = Boolean(activeQueryKey && loadedQueryKey !== activeQueryKey);
 
-  const effectiveDriverEmail = (header.driverEmail || myDriver?.email || normalizedUserEmail || '').toLowerCase().trim();
-  const effectiveDriverName = header.driverName || myDriver?.name || effectiveDriverEmail;
-  const effectiveDriverId = header.driverId || myDriver?.id || '';
+  const effectiveDriverEmail = (
+    isAdminView
+      ? (header.driverEmail || myDriver?.email || normalizedUserEmail || '')
+      : (normalizedUserEmail || myDriver?.email || header.driverEmail || '')
+  ).toLowerCase().trim();
+  const effectiveDriverName = isAdminView
+    ? (header.driverName || myDriver?.name || effectiveDriverEmail)
+    : (myDriver?.name || header.driverName || effectiveDriverEmail);
+  const effectiveDriverId = isAdminView
+    ? (header.driverId || myDriver?.id || '')
+    : (myDriver?.id || header.driverId || '');
 
   // Persistir borrador local mientras se arma una nueva rendición
   useEffect(() => {
@@ -217,6 +226,18 @@ export default function TripExpensesView({
     return () => unsub();
   }, [db, isAdminView, normalizedUserEmail, activeQueryKey]);
 
+  // Escucha directa de viajes (tripType == 'viaje') para que el conductor vea sus viajes asignados aunque queden fuera de los últimos 50 trabajos recientes
+  useEffect(() => {
+    if (!db) return;
+    const qViajes = query(collection(db, 'transport_jobs'), where('tripType', '==', 'viaje'));
+    const unsub = onSnapshot(qViajes, (snap) => {
+      setViajeJobs(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    }, (err) => {
+      console.error('[ERR-TRIP-FB-02] Error escuchando viajes asignados:', err);
+    });
+    return () => unsub();
+  }, [db]);
+
   // Totales calculados en tiempo real
   const totals = useMemo(
     () => calculateTripReportTotals(items, cleanNumeric(header.advanceAmount)),
@@ -232,6 +253,8 @@ export default function TripExpensesView({
     }
     const driverEmail = (job.driverEmail || '').toLowerCase().trim();
     if (driverEmail && driverEmail === cleanTarget) return true;
+    const spotEmail = (job.spotDriverEmail || '').toLowerCase().trim();
+    if (spotEmail && spotEmail === cleanTarget) return true;
     if (Array.isArray(job.assignedEmails) && job.assignedEmails.some(e => (e || '').toLowerCase().trim() === cleanTarget)) {
       return true;
     }
@@ -241,10 +264,21 @@ export default function TripExpensesView({
     return false;
   };
 
+  const mergedViajeJobs = useMemo(() => {
+    const map = new Map();
+    viajeJobs.forEach(j => {
+      if (j && j.id && j.tripType === 'viaje') map.set(j.id, j);
+    });
+    (Array.isArray(jobs) ? jobs : []).forEach(j => {
+      if (j && j.id && j.tripType === 'viaje') map.set(j.id, j);
+    });
+    return Array.from(map.values());
+  }, [viajeJobs, jobs]);
+
   // Viajes disponibles para vincular: en modo conductor solo muestra viajes (tripType === 'viaje') asignados a su correo
   const selectableJobs = useMemo(() => {
-    const list = (Array.isArray(jobs) ? jobs : []).filter(j => {
-      if (j.tripType !== 'viaje') return false;
+    const list = mergedViajeJobs.filter(j => {
+      if (j.isArchived) return false;
       if (isAdminView) return true;
       return isJobAssignedToDriverEmail(j, normalizedUserEmail);
     });
@@ -252,7 +286,7 @@ export default function TripExpensesView({
       .slice()
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
       .slice(0, 40);
-  }, [jobs, isAdminView, normalizedUserEmail]);
+  }, [mergedViajeJobs, isAdminView, normalizedUserEmail]);
 
   // Reportes filtrados en pestaña historial
   const filteredReports = useMemo(() => {
@@ -277,7 +311,7 @@ export default function TripExpensesView({
       setHeader(prev => ({ ...prev, jobId: '' }));
       return;
     }
-    const found = jobs.find(j => j.id === jobId);
+    const found = selectableJobs.find(j => j.id === jobId) || (isAdminView ? mergedViajeJobs.find(j => j.id === jobId) : null);
     if (!found) return;
 
     const ident = (found.plate && found.plate !== 'S/N') ? found.plate : (found.vin || '');
@@ -285,25 +319,33 @@ export default function TripExpensesView({
     const vehicleDesc = [found.brand, found.model].filter(Boolean).join(' ').trim();
     const jobDriverEmail = (
       found.acceptedByEmail ||
+      found.driverEmail ||
+      found.spotDriverEmail ||
       (Array.isArray(found.assignedEmails) && found.assignedEmails.length === 1 ? found.assignedEmails[0] : '')
     ).toLowerCase().trim();
     const matchedDrv = isAdminView && jobDriverEmail
       ? assignableDrivers.find(d => (d.email || '').toLowerCase().trim() === jobDriverEmail)
       : null;
 
-    setHeader(prev => ({
-      ...prev,
-      jobId: found.id,
-      tripTitle: prev.tripTitle || route || found.client || `Viaje ${ident}`,
-      client: found.client || prev.client,
-      plate: ident || prev.plate,
-      vehicleInfo: vehicleDesc || found.description || prev.vehicleInfo,
-      origin: found.origin || prev.origin,
-      destination: found.destination || prev.destination,
-      driverEmail: (isAdminView && matchedDrv?.email ? matchedDrv.email : prev.driverEmail || '').toLowerCase().trim(),
-      driverName: (isAdminView && matchedDrv?.name) ? matchedDrv.name : prev.driverName,
-      driverId: (isAdminView && matchedDrv?.id) ? matchedDrv.id : prev.driverId
-    }));
+    setHeader(prev => {
+      const switchingFromAnotherJob = Boolean(prev.jobId && prev.jobId !== found.id);
+      return {
+        ...prev,
+        jobId: found.id,
+        tripTitle: (!prev.tripTitle || switchingFromAnotherJob) ? (route || found.client || `Viaje ${ident}`) : prev.tripTitle,
+        client: found.client || (switchingFromAnotherJob ? '' : prev.client),
+        plate: ident || (switchingFromAnotherJob ? '' : prev.plate),
+        vehicleInfo: vehicleDesc || found.description || (switchingFromAnotherJob ? '' : prev.vehicleInfo),
+        origin: found.origin || (switchingFromAnotherJob ? '' : prev.origin),
+        destination: found.destination || (switchingFromAnotherJob ? '' : prev.destination),
+        driverEmail: (isAdminView
+          ? (matchedDrv?.email || prev.driverEmail || '')
+          : (normalizedUserEmail || myDriver?.email || prev.driverEmail || '')
+        ).toLowerCase().trim(),
+        driverName: (isAdminView && matchedDrv?.name) ? matchedDrv.name : prev.driverName,
+        driverId: (isAdminView && matchedDrv?.id) ? matchedDrv.id : prev.driverId
+      };
+    });
   };
 
   const handleSelectDriver = (email) => {
