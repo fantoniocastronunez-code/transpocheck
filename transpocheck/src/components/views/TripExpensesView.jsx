@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, limit
 } from 'firebase/firestore';
@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import InAppCamera from '../ui/InAppCamera';
 import { uploadImageToStorage } from '../../hooks/useFirebase';
+import { saveLocalDraft, getLocalDraft, deleteLocalDraft } from '../../utils/localDrafts';
 import {
   resizeImage,
   formatMoney,
@@ -107,6 +108,45 @@ const createEmptyItemForm = (category = 'combustible') => ({
 
 const cleanNumeric = (val) => Number(String(val ?? '').replace(/[^0-9]/g, '')) || 0;
 
+const createDraftReportId = () => `trip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+const isValidImageSource = (val) =>
+  typeof val === 'string' &&
+  (val.startsWith('data:image') || val.startsWith('http://') || val.startsWith('https://'));
+
+const isPermissionDeniedError = (err) =>
+  err?.code === 'permission-denied' ||
+  /missing or insufficient permissions|permission[-_ ]denied/i.test(String(err?.message || ''));
+
+const sanitizeTripItem = (it = {}) => ({
+  id: String(it.id || `ti_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`).slice(0, 100),
+  category: ['combustible', 'peaje', 'viatico', 'alojamiento', 'extra'].includes(it.category) ? it.category : 'extra',
+  description: String(it.description || '').trim().slice(0, 500),
+  amount: Number(it.amount) || 0,
+  date: it.date || getTodayInputDate(),
+  receiptNumber: String(it.receiptNumber || '').trim().slice(0, 100),
+  location: String(it.location || '').trim().slice(0, 200),
+  liters: String(it.liters || '').slice(0, 30),
+  odometerKm: String(it.odometerKm || '').slice(0, 30),
+  nights: String(it.nights || '').slice(0, 30),
+  photoUrl: isValidImageSource(it.photoUrl) ? it.photoUrl : null,
+  secondaryPhotoUrl: isValidImageSource(it.secondaryPhotoUrl) ? it.secondaryPhotoUrl : null,
+  createdAt: typeof it.createdAt === 'number' && it.createdAt > 0 ? it.createdAt : Date.now()
+});
+
+const buildLocalStorageBackup = (draftId, headerVal, itemsList) => ({
+  draftReportId: draftId,
+  header: headerVal,
+  items: (itemsList || []).map(it => {
+    const clean = sanitizeTripItem(it);
+    return {
+      ...clean,
+      photoUrl: clean.photoUrl && String(clean.photoUrl).startsWith('data:image') ? null : clean.photoUrl,
+      secondaryPhotoUrl: clean.secondaryPhotoUrl && String(clean.secondaryPhotoUrl).startsWith('data:image') ? null : clean.secondaryPhotoUrl
+    };
+  })
+});
+
 export default function TripExpensesView({
   isAdminView = false,
   drivers = [],
@@ -129,6 +169,19 @@ export default function TripExpensesView({
   const [subView, setSubView] = useState('editor'); // 'editor' | 'list'
   const [editingReportId, setEditingReportId] = useState(null);
   const [editingReportStatus, setEditingReportStatus] = useState('draft');
+  const [editingMeta, setEditingMeta] = useState({ createdAt: null, createdByEmail: null });
+  const [reportsPermissionError, setReportsPermissionError] = useState(false);
+
+  const [draftReportId, setDraftReportId] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem(draftStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.draftReportId) return parsed.draftReportId;
+      }
+    } catch { /* ignore invalid cache */ }
+    return createDraftReportId();
+  });
 
   // Encabezado del viaje (con carga automática de borrador local si existe)
   const [header, setHeader] = useState(() => {
@@ -142,17 +195,27 @@ export default function TripExpensesView({
     return createEmptyTripHeader(myDriver, normalizedUserEmail);
   });
 
-  // Ítems cargados a la rendición actual
+  // Ítems cargados a la rendición actual (sanitiza booleanos heredados de localStorage)
   const [items, setItems] = useState(() => {
     try {
       const saved = window.localStorage.getItem(draftStorageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed?.items)) return parsed.items;
+        if (Array.isArray(parsed?.items)) return parsed.items.map(sanitizeTripItem);
       }
     } catch { /* ignore invalid cache */ }
     return [];
   });
+
+  const isDraftHydratedRef = useRef(false);
+  const editingReportIdRef = useRef(editingReportId);
+  const myDriverRef = useRef(myDriver);
+  const pendingUploadsRef = useRef(new Map());
+
+  useEffect(() => {
+    editingReportIdRef.current = editingReportId;
+    myDriverRef.current = myDriver;
+  }, [editingReportId, myDriver]);
 
   const [activeCategory, setActiveCategory] = useState('combustible');
   const [itemForm, setItemForm] = useState(() => createEmptyItemForm('combustible'));
@@ -187,22 +250,79 @@ export default function TripExpensesView({
     ? (header.driverId || myDriver?.id || '')
     : (myDriver?.id || header.driverId || '');
 
-  // Persistir borrador local mientras se arma una nueva rendición
+  // Restaurar borrador completo (incluyendo fotos en base64) desde IndexedDB al montar
   useEffect(() => {
-    if (editingReportId) return;
-    safeStorageSetJson(
-      draftStorageKey,
-      { header, items },
-      (val) => ({
-        header: val.header,
-        items: (val.items || []).map(it => ({
-          ...it,
-          photoUrl: it.photoUrl && String(it.photoUrl).startsWith('data:image') ? null : it.photoUrl,
-          secondaryPhotoUrl: it.secondaryPhotoUrl && String(it.secondaryPhotoUrl).startsWith('data:image') ? null : it.secondaryPhotoUrl
-        }))
-      })
-    );
-  }, [header, items, editingReportId, draftStorageKey]);
+    let cancelled = false;
+    isDraftHydratedRef.current = false;
+
+    (async () => {
+      try {
+        const idbDraft = await getLocalDraft(draftStorageKey);
+        if (cancelled) return;
+
+        if (idbDraft && !editingReportIdRef.current) {
+          if (idbDraft.draftReportId) {
+            setDraftReportId(prev => prev || idbDraft.draftReportId);
+          }
+          if (idbDraft.header) {
+            setHeader(prev => {
+              const merged = { ...createEmptyTripHeader(myDriverRef.current, normalizedUserEmail), ...idbDraft.header };
+              return {
+                ...merged,
+                jobId: prev.jobId || merged.jobId,
+                tripTitle: prev.tripTitle || merged.tripTitle,
+                client: prev.client || merged.client,
+                plate: prev.plate || merged.plate,
+                vehicleInfo: prev.vehicleInfo || merged.vehicleInfo,
+                origin: prev.origin || merged.origin,
+                destination: prev.destination || merged.destination,
+                advanceAmount: prev.advanceAmount || merged.advanceAmount,
+                notes: prev.notes || merged.notes
+              };
+            });
+          }
+          if (Array.isArray(idbDraft.items) && idbDraft.items.length > 0) {
+            setItems(prev => {
+              if (prev.length === 0) {
+                return idbDraft.items.map(sanitizeTripItem);
+              }
+              const idbMap = new Map(idbDraft.items.map(it => [it.id, sanitizeTripItem(it)]));
+              const merged = prev.map(it => {
+                const cleanPrev = sanitizeTripItem(it);
+                const idbIt = idbMap.get(cleanPrev.id);
+                if (!idbIt) return cleanPrev;
+                return sanitizeTripItem({
+                  ...idbIt,
+                  ...cleanPrev,
+                  photoUrl: isValidImageSource(cleanPrev.photoUrl) ? cleanPrev.photoUrl : idbIt.photoUrl,
+                  secondaryPhotoUrl: isValidImageSource(cleanPrev.secondaryPhotoUrl) ? cleanPrev.secondaryPhotoUrl : idbIt.secondaryPhotoUrl
+                });
+              });
+              const existingIds = new Set(merged.map(it => it.id));
+              idbDraft.items.forEach(it => {
+                if (it?.id && !existingIds.has(it.id)) merged.push(sanitizeTripItem(it));
+              });
+              return merged;
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('[ERR-TRIP-DRAFT-01] Error restaurando borrador desde IndexedDB:', err);
+      } finally {
+        if (!cancelled) isDraftHydratedRef.current = true;
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [draftStorageKey, normalizedUserEmail]);
+
+  // Persistir borrador completo en IndexedDB (con fotos) y respaldo ligero en localStorage
+  useEffect(() => {
+    if (editingReportId || !isDraftHydratedRef.current) return;
+    saveLocalDraft(draftStorageKey, { draftReportId, header, items });
+    const lightBackup = buildLocalStorageBackup(draftReportId, header, items);
+    safeStorageSetJson(draftStorageKey, lightBackup, () => lightBackup);
+  }, [draftReportId, header, items, editingReportId, draftStorageKey]);
 
   // Escucha en tiempo real de rendiciones de viaje guardadas en Firestore
   useEffect(() => {
@@ -217,9 +337,13 @@ export default function TripExpensesView({
         .map(d => ({ id: d.id, ...d.data() }))
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       setReports(docs);
+      setReportsPermissionError(false);
       setLoadedQueryKey(activeQueryKey);
     }, (err) => {
       console.error('[ERR-TRIP-FB-01] Error escuchando trip_expense_reports:', err);
+      if (isPermissionDeniedError(err)) {
+        setReportsPermissionError(true);
+      }
       setLoadedQueryKey(activeQueryKey);
     });
 
@@ -383,6 +507,40 @@ export default function TripExpensesView({
     }
   };
 
+  const startItemPhotoUpload = useCallback((targetReportId, itemId, field, dataUrl) => {
+    if (!targetReportId || !itemId || !dataUrl || !String(dataUrl).startsWith('data:image')) return null;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+
+    const uploadKey = `${itemId}:${field}`;
+    const existingPromise = pendingUploadsRef.current.get(uploadKey);
+    if (existingPromise) return existingPromise;
+
+    const suffix = field === 'photoUrl' ? 'receipt' : 'extra';
+    const uploadPromise = uploadImageToStorage(
+      dataUrl,
+      `trip_reports/${targetReportId}`,
+      `${itemId}_${suffix}_${Date.now()}.jpg`
+    )
+      .then((uploadedUrl) => {
+        if (uploadedUrl && typeof uploadedUrl === 'string' && uploadedUrl.startsWith('http')) {
+          setItems(prev => prev.map(it => (
+            it.id === itemId && it[field] === dataUrl ? { ...it, [field]: uploadedUrl } : it
+          )));
+        }
+        return uploadedUrl;
+      })
+      .catch((err) => {
+        console.warn(`[ERR-TRIP-PHOTO-BG-01] Subida diferida de ${field} pendiente hasta guardar:`, err);
+        return dataUrl;
+      })
+      .finally(() => {
+        pendingUploadsRef.current.delete(uploadKey);
+      });
+
+    pendingUploadsRef.current.set(uploadKey, uploadPromise);
+    return uploadPromise;
+  }, []);
+
   const handleAddOrUpdateItem = () => {
     const amt = cleanNumeric(itemForm.amount);
     const desc = (itemForm.description || '').trim();
@@ -393,11 +551,11 @@ export default function TripExpensesView({
     if (amt <= 0) {
       return showAlert('❌ [ERR-TRIP-ITEM-02] Ingresa un monto válido mayor a $0.');
     }
-    if (!itemForm.photoUrl) {
+    if (!isValidImageSource(itemForm.photoUrl)) {
       return showAlert('❌ [ERR-TRIP-ITEM-03] Adjunta la foto de la boleta o comprobante de este gasto.');
     }
 
-    const nextItem = {
+    const nextItem = sanitizeTripItem({
       id: editingItemId || `ti_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       category: activeCategory,
       description: desc,
@@ -411,7 +569,7 @@ export default function TripExpensesView({
       photoUrl: itemForm.photoUrl,
       secondaryPhotoUrl: activeCategory === 'combustible' ? (itemForm.secondaryPhotoUrl || null) : null,
       createdAt: Date.now()
-    };
+    });
 
     if (editingItemId) {
       setItems(prev => prev.map(it => (it.id === editingItemId ? { ...it, ...nextItem } : it)));
@@ -420,17 +578,26 @@ export default function TripExpensesView({
       setItems(prev => [...prev, nextItem]);
     }
 
+    const targetFolderId = editingReportId || draftReportId;
+    if (nextItem.photoUrl && String(nextItem.photoUrl).startsWith('data:image')) {
+      startItemPhotoUpload(targetFolderId, nextItem.id, 'photoUrl', nextItem.photoUrl);
+    }
+    if (nextItem.secondaryPhotoUrl && String(nextItem.secondaryPhotoUrl).startsWith('data:image')) {
+      startItemPhotoUpload(targetFolderId, nextItem.id, 'secondaryPhotoUrl', nextItem.secondaryPhotoUrl);
+    }
+
     setSelectedTollName('');
     setItemForm(createEmptyItemForm(activeCategory));
   };
 
   const handleEditItem = (item) => {
-    setActiveCategory(item.category || 'extra');
-    setEditingItemId(item.id);
+    const cleanItem = sanitizeTripItem(item);
+    setActiveCategory(cleanItem.category || 'extra');
+    setEditingItemId(cleanItem.id);
     setItemForm({
-      ...createEmptyItemForm(item.category || 'extra'),
-      ...item,
-      amount: String(item.amount || '')
+      ...createEmptyItemForm(cleanItem.category || 'extra'),
+      ...cleanItem,
+      amount: String(cleanItem.amount || '')
     });
   };
 
@@ -445,16 +612,23 @@ export default function TripExpensesView({
   const resetEditor = () => {
     setEditingReportId(null);
     setEditingReportStatus('draft');
+    setEditingMeta({ createdAt: null, createdByEmail: null });
+    setDraftReportId(createDraftReportId());
     setHeader(createEmptyTripHeader(myDriver, normalizedUserEmail));
     setItems([]);
     setEditingItemId(null);
     setItemForm(createEmptyItemForm(activeCategory));
     safeStorageRemove(draftStorageKey);
+    deleteLocalDraft(draftStorageKey);
   };
 
   const handleLoadReportIntoEditor = (rep) => {
     setEditingReportId(rep.id);
     setEditingReportStatus(rep.status || 'draft');
+    setEditingMeta({
+      createdAt: rep.createdAt || null,
+      createdByEmail: rep.createdByEmail ?? null
+    });
     setHeader({
       ...createEmptyTripHeader(myDriver, normalizedUserEmail),
       jobId: rep.jobId || '',
@@ -472,45 +646,53 @@ export default function TripExpensesView({
       advanceAmount: rep.advanceAmount ? String(rep.advanceAmount) : '',
       notes: rep.notes || ''
     });
-    setItems(Array.isArray(rep.items) ? rep.items : []);
+    setItems(Array.isArray(rep.items) ? rep.items.map(sanitizeTripItem) : []);
     setEditingItemId(null);
     setItemForm(createEmptyItemForm(activeCategory));
     setSubView('editor');
   };
 
   const buildReportPayload = async (reportId, targetStatus, uploadedItems) => {
-    const computedTotals = calculateTripReportTotals(uploadedItems, cleanNumeric(header.advanceAmount));
-    const finalTitle = (header.tripTitle || '').trim() ||
+    const cleanItems = (uploadedItems || []).map(sanitizeTripItem);
+    const computedTotals = calculateTripReportTotals(cleanItems, cleanNumeric(header.advanceAmount));
+    const finalTitle = (
+      (header.tripTitle || '').trim() ||
       ([header.origin, header.destination].filter(Boolean).join(' → ') ||
-      (header.plate ? `Viaje ${header.plate}` : 'Rendición de Viaje'));
+      (header.plate ? `Viaje ${header.plate}` : 'Rendición de Viaje'))
+    ).slice(0, 200);
     const now = Date.now();
     const existing = editingReportId ? reports.find(r => r.id === editingReportId) : null;
+    const resolvedCreatedAt = existing?.createdAt || editingMeta.createdAt || now;
+    const resolvedCreatedByEmail =
+      existing && 'createdByEmail' in existing
+        ? existing.createdByEmail
+        : (editingReportId && editingMeta.createdByEmail !== null ? editingMeta.createdByEmail : normalizedActorEmail);
 
     return {
-      id: reportId,
-      jobId: header.jobId || '',
+      id: String(reportId).slice(0, 100),
+      jobId: String(header.jobId || '').slice(0, 100),
       tripTitle: finalTitle,
-      driverEmail: effectiveDriverEmail,
-      driverName: effectiveDriverName || 'Conductor',
-      driverId: effectiveDriverId,
-      createdByEmail: existing?.createdByEmail || normalizedActorEmail,
-      client: (header.client || '').trim(),
-      plate: (header.plate || '').trim().toUpperCase(),
-      vehicleInfo: (header.vehicleInfo || '').trim(),
-      origin: (header.origin || '').trim(),
-      destination: (header.destination || '').trim(),
+      driverEmail: effectiveDriverEmail.slice(0, 150),
+      driverName: (effectiveDriverName || 'Conductor').slice(0, 150),
+      driverId: String(effectiveDriverId || '').slice(0, 100),
+      createdByEmail: resolvedCreatedByEmail ? String(resolvedCreatedByEmail).slice(0, 150) : null,
+      client: (header.client || '').trim().slice(0, 200),
+      plate: (header.plate || '').trim().toUpperCase().slice(0, 40),
+      vehicleInfo: (header.vehicleInfo || '').trim().slice(0, 200),
+      origin: (header.origin || '').trim().slice(0, 200),
+      destination: (header.destination || '').trim().slice(0, 200),
       startDate: header.startDate || getTodayInputDate(),
       endDate: header.endDate || header.startDate || getTodayInputDate(),
       advanceAmount: cleanNumeric(header.advanceAmount),
-      notes: (header.notes || '').trim(),
+      notes: (header.notes || '').trim().slice(0, 2000),
       status: targetStatus,
-      items: uploadedItems,
+      items: cleanItems,
       totals: computedTotals.byCategory,
       totalAmount: computedTotals.totalAmount,
       balanceDifference: computedTotals.balanceDifference,
       itemCount: computedTotals.itemCount,
       itemsWithPhoto: computedTotals.itemsWithPhoto,
-      createdAt: existing?.createdAt || now,
+      createdAt: resolvedCreatedAt,
       updatedAt: now
     };
   };
@@ -521,22 +703,44 @@ export default function TripExpensesView({
     if (!effectiveDriverEmail) return showAlert('❌ [ERR-TRIP-VAL-01] Selecciona el conductor responsable de la rendición.');
     if (items.length === 0) return showAlert('❌ [ERR-TRIP-VAL-02] Agrega al menos un gasto a la rendición antes de guardar.');
 
+    const itemWithoutPhoto = items.find(it => !isValidImageSource(it.photoUrl));
+    if (itemWithoutPhoto) {
+      return showAlert(`❌ [ERR-TRIP-VAL-03] El gasto "${itemWithoutPhoto.description}" no tiene fotografía de boleta adjunta. Toca Editar para adjuntarla.`);
+    }
+
     setIsSaving(true);
-    const reportId = editingReportId || `trip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const reportId = editingReportId || draftReportId || createDraftReportId();
+    if (!editingReportId && draftReportId !== reportId) {
+      setDraftReportId(reportId);
+    }
 
     try {
       const uploadedItems = [];
       for (let i = 0; i < items.length; i++) {
-        const it = items[i];
+        const it = sanitizeTripItem(items[i]);
         let photoUrl = it.photoUrl || null;
         let secondaryPhotoUrl = it.secondaryPhotoUrl || null;
 
         try {
           if (photoUrl && String(photoUrl).startsWith('data:image')) {
-            photoUrl = await uploadImageToStorage(photoUrl, `trip_reports/${reportId}`, `${it.id}_receipt_${i}.jpg`);
+            const pendingPrimary = pendingUploadsRef.current.get(`${it.id}:photoUrl`);
+            if (pendingPrimary) {
+              const maybeUrl = await pendingPrimary;
+              if (maybeUrl && String(maybeUrl).startsWith('http')) photoUrl = maybeUrl;
+            }
+            if (photoUrl && String(photoUrl).startsWith('data:image')) {
+              photoUrl = await uploadImageToStorage(photoUrl, `trip_reports/${reportId}`, `${it.id}_receipt_${i}.jpg`);
+            }
           }
           if (secondaryPhotoUrl && String(secondaryPhotoUrl).startsWith('data:image')) {
-            secondaryPhotoUrl = await uploadImageToStorage(secondaryPhotoUrl, `trip_reports/${reportId}`, `${it.id}_extra_${i}.jpg`);
+            const pendingSecondary = pendingUploadsRef.current.get(`${it.id}:secondaryPhotoUrl`);
+            if (pendingSecondary) {
+              const maybeUrl = await pendingSecondary;
+              if (maybeUrl && String(maybeUrl).startsWith('http')) secondaryPhotoUrl = maybeUrl;
+            }
+            if (secondaryPhotoUrl && String(secondaryPhotoUrl).startsWith('data:image')) {
+              secondaryPhotoUrl = await uploadImageToStorage(secondaryPhotoUrl, `trip_reports/${reportId}`, `${it.id}_extra_${i}.jpg`);
+            }
           }
         } catch (photoErr) {
           console.error('[ERR-TRIP-PHOTO-01] Error subiendo foto a Storage:', photoErr);
@@ -546,16 +750,25 @@ export default function TripExpensesView({
         uploadedItems.push({ ...it, photoUrl, secondaryPhotoUrl });
       }
 
+      // Conservar inmediatamente las URLs ya subidas a Storage aunque falle el guardado en Firestore
+      setItems(uploadedItems);
+
       const payload = await buildReportPayload(reportId, targetStatus, uploadedItems);
       await setDoc(doc(db, 'trip_expense_reports', reportId), payload, { merge: true });
 
       if (!editingReportId) {
         safeStorageRemove(draftStorageKey);
+        deleteLocalDraft(draftStorageKey);
+        setDraftReportId(createDraftReportId());
       }
 
-      setItems(uploadedItems);
+      setReportsPermissionError(false);
       setEditingReportId(reportId);
       setEditingReportStatus(targetStatus);
+      setEditingMeta({
+        createdAt: payload.createdAt,
+        createdByEmail: payload.createdByEmail ?? null
+      });
 
       showAlert(
         targetStatus === 'draft'
@@ -564,10 +777,17 @@ export default function TripExpensesView({
       );
     } catch (err) {
       console.error('[ERR-TRIP-SAVE-01] Error guardando rendición:', err);
-      const msg = String(err?.message || '').includes('[ERR-TRIP-')
-        ? err.message
-        : `❌ [ERR-TRIP-SAVE-01] Error al guardar rendición: ${err.message || 'Error de conexión'}`;
-      showAlert(msg);
+      if (isPermissionDeniedError(err)) {
+        setReportsPermissionError(true);
+        showAlert(
+          `❌ [ERR-TRIP-PERM-01] Sin permisos en Firestore para guardar la rendición (${effectiveDriverEmail}). Verifica que firestore.rules esté desplegado en Firebase Console para este proyecto.`
+        );
+      } else {
+        const msg = String(err?.message || '').includes('[ERR-TRIP-')
+          ? err.message
+          : `❌ [ERR-TRIP-SAVE-01] Error al guardar rendición: ${err.message || 'Error de conexión'}`;
+        showAlert(msg);
+      }
     } finally {
       setIsSaving(false);
     }
@@ -751,6 +971,18 @@ export default function TripExpensesView({
           </div>
         </div>
       </div>
+
+      {reportsPermissionError && (
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/70 rounded-xl p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+          <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-extrabold">[ERR-TRIP-PERM-01] Firestore rechazó el acceso a rendiciones de viaje.</p>
+            <p className="font-medium mt-0.5 text-amber-800 dark:text-amber-300">
+              Si eres administrador, despliega <span className="font-mono">firestore.rules</span> en Firebase Console (reglas de <span className="font-mono">trip_expense_reports</span>) para habilitar el guardado en la nube.
+            </p>
+          </div>
+        </div>
+      )}
 
       {subView === 'editor' ? (
         <div className="space-y-5">
@@ -1216,7 +1448,7 @@ export default function TripExpensesView({
                     </button>
                     <label className="flex-1 py-2.5 px-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
                       <Upload className="w-4 h-4" /> Galería
-                      <input type="file" accept="image/*" className="hidden" onChange={(e) => handleProcessPhotoFile(e.target.files?.[0], 'photoUrl')} />
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; handleProcessPhotoFile(f, 'photoUrl'); }} />
                     </label>
                   </div>
                 )}
@@ -1255,7 +1487,7 @@ export default function TripExpensesView({
                       </button>
                       <label className="flex-1 py-2.5 px-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
                         <Upload className="w-4 h-4" /> Galería
-                        <input type="file" accept="image/*" className="hidden" onChange={(e) => handleProcessPhotoFile(e.target.files?.[0], 'secondaryPhotoUrl')} />
+                        <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; handleProcessPhotoFile(f, 'secondaryPhotoUrl'); }} />
                       </label>
                     </div>
                   )}
@@ -1328,13 +1560,23 @@ export default function TripExpensesView({
                   return (
                     <div key={item.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
                       <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                        {item.photoUrl && (
+                        {isValidImageSource(item.photoUrl) ? (
                           <img
                             src={item.photoUrl}
                             alt="Boleta"
                             onClick={() => setViewingPhoto(item.photoUrl)}
                             className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700 cursor-pointer shrink-0"
                           />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleEditItem(item)}
+                            className="w-12 h-12 rounded-lg border-2 border-dashed border-amber-400 bg-amber-50 dark:bg-amber-950/30 flex flex-col items-center justify-center text-[9px] font-black text-amber-700 dark:text-amber-300 shrink-0 cursor-pointer"
+                            title="Sin foto adjunta — toca para agregar"
+                          >
+                            <Camera className="w-3.5 h-3.5 mb-0.5" />
+                            Sin foto
+                          </button>
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
