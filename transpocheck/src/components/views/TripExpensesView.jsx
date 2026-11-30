@@ -8,7 +8,7 @@ import {
   Loader2, Send, Save, Filter, Wallet, ChevronDown, ChevronUp
 } from 'lucide-react';
 import InAppCamera from '../ui/InAppCamera';
-import { uploadImageToStorage } from '../../hooks/useFirebase';
+import { auth, uploadImageToStorage } from '../../hooks/useFirebase';
 import { saveLocalDraft, getLocalDraft, deleteLocalDraft } from '../../utils/localDrafts';
 import {
   resizeImage,
@@ -122,8 +122,8 @@ const sanitizeTripItem = (it = {}) => ({
   id: String(it.id || `ti_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`).slice(0, 100),
   category: ['combustible', 'peaje', 'viatico', 'alojamiento', 'extra'].includes(it.category) ? it.category : 'extra',
   description: String(it.description || '').trim().slice(0, 500),
-  amount: Number(it.amount) || 0,
-  date: it.date || getTodayInputDate(),
+  amount: Math.max(0, Number(it.amount) || 0),
+  date: String(it.date || getTodayInputDate()).slice(0, 50),
   receiptNumber: String(it.receiptNumber || '').trim().slice(0, 100),
   location: String(it.location || '').trim().slice(0, 200),
   liters: String(it.liters || '').slice(0, 30),
@@ -684,8 +684,8 @@ export default function TripExpensesView({
       vehicleInfo: (header.vehicleInfo || '').trim().slice(0, 200),
       origin: (header.origin || '').trim().slice(0, 200),
       destination: (header.destination || '').trim().slice(0, 200),
-      startDate: header.startDate || getTodayInputDate(),
-      endDate: header.endDate || header.startDate || getTodayInputDate(),
+      startDate: String(header.startDate || getTodayInputDate()).slice(0, 50),
+      endDate: String(header.endDate || header.startDate || getTodayInputDate()).slice(0, 50),
       advanceAmount: cleanNumeric(header.advanceAmount),
       notes: (header.notes || '').trim().slice(0, 2000),
       status: targetStatus,
@@ -777,8 +777,9 @@ export default function TripExpensesView({
       console.error('[ERR-TRIP-SAVE-01] Error guardando rendición:', err);
       if (isPermissionDeniedError(err)) {
         setReportsPermissionError(true);
+        const sessionEmail = (auth?.currentUser?.email || normalizedActorEmail || 'sin sesión').toLowerCase().trim();
         showAlert(
-          `❌ [ERR-TRIP-PERM-01] Sin permisos en Firestore para guardar la rendición (${effectiveDriverEmail}). Verifica que firestore.rules esté desplegado en Firebase Console para este proyecto.`
+          `❌ [ERR-TRIP-PERM-01] Sin permisos en Firestore para guardar la rendición.\nSesión iniciada: ${sessionEmail}\nConductor rendición: ${effectiveDriverEmail}\nVerifica en Firebase Console → Firestore → Reglas que firestore.rules esté publicado y que "${sessionEmail}" tenga permisos sobre trip_expense_reports.`
         );
       } else {
         const msg = String(err?.message || '').includes('[ERR-TRIP-')
@@ -976,7 +977,7 @@ export default function TripExpensesView({
           <div>
             <p className="font-extrabold">[ERR-TRIP-PERM-01] Firestore rechazó el acceso a rendiciones de viaje.</p>
             <p className="font-medium mt-0.5 text-amber-800 dark:text-amber-300">
-              Si eres administrador, despliega <span className="font-mono">firestore.rules</span> en Firebase Console (reglas de <span className="font-mono">trip_expense_reports</span>) para habilitar el guardado en la nube.
+              Sesión actual: <span className="font-mono">{(auth?.currentUser?.email || normalizedActorEmail || 'sin sesión').toLowerCase().trim()}</span> · Conductor seleccionado: <span className="font-mono">{effectiveDriverEmail || 'sin asignar'}</span>. Verifica en Firebase Console que <span className="font-mono">firestore.rules</span> esté publicado y autorice a tu correo en <span className="font-mono">trip_expense_reports</span>.
             </p>
           </div>
         </div>
