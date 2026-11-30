@@ -11,44 +11,18 @@ rules_version = '2';
 //
 // Collection: trip_expense_reports ("Rendición de Viaje")
 // Document ID: Auto-generated or "trip_{timestamp}_{rand}"
-// Fields:
-//   - id: string or null (optional, <= 100 chars)
-//   - driverEmail: string (required, valid email, <= 150 chars, immutable for non-admins)
-//   - createdByEmail: string (optional, valid email, <= 150 chars, immutable for non-admins)
-//   - createdByName: string or null (optional, <= 150 chars)
-//   - updatedByEmail: string or null (optional, <= 150 chars)
-//   - driverId: string or null (optional, <= 100 chars)
-//   - driverName: string or null (optional, <= 150 chars)
-//   - jobId: string or null (optional, <= 100 chars)
+// Required core fields (validated in isValidTripExpenseReport):
+//   - driverEmail: string (required, 3..150 chars, immutable for non-admins)
 //   - tripTitle: string (required, 1..200 chars)
-//   - plate: string or null (optional, <= 40 chars)
-//   - vin: string or null (optional, <= 60 chars)
-//   - client: string or null (optional, <= 200 chars)
-//   - vehicleInfo: string or null (optional, <= 200 chars)
-//   - origin: string or null (optional, <= 200 chars)
-//   - destination: string or null (optional, <= 200 chars)
-//   - startDate: string (<= 50 chars), number (>= 0), timestamp, or null (optional)
-//   - endDate: string (<= 50 chars), number (>= 0), timestamp, or null (optional)
-//   - advanceAmount: number (0..100000000) or null (optional)
-//   - totalAmount: number (0..100000000) or null (optional)
-//   - balanceDifference: number (-100000000..100000000) or null (optional)
-//   - itemCount: number (0..500) or null (optional)
-//   - itemsWithPhoto: number (0..500) or null (optional)
-//   - totals: map (optional, category totals map {combustible, peaje, viatico, alojamiento, extra}
-//       or summary map) or null
-//   - items: list of maps (required, <= 150 items; categorized receipts with photo URLs)
 //   - status: string (required, one of 'draft', 'submitted', 'approved', 'observed')
-//   - notes: string or null (optional, <= 2000 chars)
-//   - adminNote: string or null (optional, <= 2000 chars, admin-only modification)
-//   - reviewedBy: string or null (optional, <= 150 chars, admin-only modification)
-//   - reviewedByEmail: string or null (optional, <= 150 chars, admin-only modification)
-//   - reviewedByName: string or null (optional, <= 150 chars, admin-only modification)
-//   - reviewedAt: number (>= 0), timestamp, or null (optional, admin-only modification)
-//   - submittedAt: number (>= 0), timestamp, or null (optional)
-//   - approvedAt: number (>= 0), timestamp, or null (optional, admin-only modification)
-//   - observedAt: number (>= 0), timestamp, or null (optional, admin-only modification)
-//   - createdAt: number (>= 0) or timestamp (required, immutable)
-//   - updatedAt: number (>= 0), timestamp, or null (optional)
+//   - items: list (required, <= 150 items)
+//   - createdAt: number or timestamp (required, immutable)
+// Optional metadata, ownership & review fields used by TripExpensesView.jsx:
+//   - createdByEmail (immutable for non-admins), createdByName, updatedByEmail
+//   - id, driverId, driverName, jobId, plate, vin, client, vehicleInfo, origin, destination
+//   - startDate, endDate, advanceAmount, totalAmount, balanceDifference, itemCount, itemsWithPhoto, totals
+//   - notes, submittedAt, updatedAt
+//   - adminNote, reviewedBy, reviewedByEmail, reviewedByName, reviewedAt, approvedAt, observedAt (admin-only)
 //
 // ===============================================================
 
@@ -100,11 +74,12 @@ service cloud.firestore {
     }
 
     function isEmailMatchingAuth(emailVal) {
-      return emailVal is string && (
-        emailVal == request.auth.token.email.lower() ||
-        emailVal == request.auth.token.email ||
-        emailVal.lower() == tokenEmailLower()
-      );
+      return hasTokenEmail() &&
+             emailVal is string && (
+               emailVal == request.auth.token.email.lower() ||
+               emailVal == request.auth.token.email ||
+               emailVal.lower() == tokenEmailLower()
+             );
     }
 
     // Dueño de la rendición (conductor asignado o quien la creó)
@@ -124,57 +99,8 @@ service cloud.firestore {
       );
     }
 
-    function hasRequiredFields(data, fields) {
-      return data.keys().hasAll(fields);
-    }
-
-    function hasOnlyAllowedFields(data, fields) {
-      return data.keys().hasOnly(fields);
-    }
-
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
-    }
-
-    function isValidEmail(email) {
-      return email is string &&
-             email.size() >= 3 &&
-             email.size() <= 150 &&
-             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
-    }
-
-    function isValidUrl(url) {
-      return url is string &&
-             url.size() >= 8 &&
-             url.size() <= 2048 &&
-             url.matches("^https?://.*");
-    }
-
-    function isOptionalString(data, field, maxLen) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is string && data[field].size() <= maxLen);
-    }
-
-    function isOptionalNumberInRange(data, field, minVal, maxVal) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
-    }
-
-    function isOptionalDateValue(data, field) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is string && data[field].size() <= 50) ||
-             (data[field] is number && data[field] >= 0) ||
-             data[field] is timestamp;
-    }
-
-    function isOptionalTimestampOrEpoch(data, field) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is number && data[field] >= 0) ||
-             data[field] is timestamp;
     }
 
     function isEmptyOrNull(data, field) {
@@ -185,147 +111,27 @@ service cloud.firestore {
     // 2. VALIDATORS FOR trip_expense_reports
     // -----------------------------------------------------------------------
 
-    function isValidPhotoField(item, field) {
-      return !(field in item) ||
-             item[field] == null ||
-             item[field] == '' ||
-             (item[field] is string && (
-               isValidUrl(item[field]) ||
-               (item[field].size() >= 18 && item[field].size() <= 600000 && item[field][0:11] == 'data:image/')
-             ));
-    }
-
-    function isValidOptionalItemMetric(item, field, maxVal) {
-      return !(field in item) ||
-             item[field] == null ||
-             item[field] == '' ||
-             (item[field] is number && item[field] >= 0 && item[field] <= maxVal) ||
-             (item[field] is string && item[field].size() <= 30);
-    }
-
-    function isValidTripExpenseItem(item) {
-      return item is map &&
-             item.keys().hasOnly([
-               'id', 'category', 'date', 'createdAt', 'updatedAt',
-               'description', 'location', 'receiptNumber', 'notes', 'amount',
-               'liters', 'odometerKm', 'nights',
-               'photoUrl', 'receiptPhoto', 'secondaryPhotoUrl', 'secondaryPhoto',
-               'addedByEmail', 'tollId', 'preset', 'paymentMethod'
-             ]) &&
-             ('category' in item && item.category is string &&
-              item.category in ['combustible', 'peaje', 'viatico', 'alojamiento', 'extra']) &&
-             ('amount' in item && item.amount is number && item.amount >= 0 && item.amount <= 50000000) &&
-             (!('id' in item) || item.id == null || (item.id is string && item.id.size() <= 100) || (item.id is number && item.id >= 0)) &&
-             isOptionalDateValue(item, 'date') &&
-             isOptionalDateValue(item, 'createdAt') &&
-             isOptionalDateValue(item, 'updatedAt') &&
-             isOptionalString(item, 'description', 500) &&
-             isOptionalString(item, 'location', 200) &&
-             (!('receiptNumber' in item) || item.receiptNumber == null || (item.receiptNumber is string && item.receiptNumber.size() <= 100) || (item.receiptNumber is number && item.receiptNumber >= 0)) &&
-             isOptionalString(item, 'notes', 500) &&
-             isValidOptionalItemMetric(item, 'liters', 10000) &&
-             isValidOptionalItemMetric(item, 'odometerKm', 5000000) &&
-             isValidOptionalItemMetric(item, 'nights', 365) &&
-             isValidPhotoField(item, 'photoUrl') &&
-             isValidPhotoField(item, 'receiptPhoto') &&
-             isValidPhotoField(item, 'secondaryPhotoUrl') &&
-             isValidPhotoField(item, 'secondaryPhoto') &&
-             (!('addedByEmail' in item) || item.addedByEmail == null || item.addedByEmail == '' || isValidEmail(item.addedByEmail)) &&
-             isOptionalString(item, 'tollId', 100) &&
-             isOptionalString(item, 'preset', 100) &&
-             isOptionalString(item, 'paymentMethod', 100);
-    }
-
-    function isValidTripExpenseItems(items) {
-      return items is list &&
-             items.size() <= 150 &&
-             (items.size() == 0 || isValidTripExpenseItem(items[0])) &&
-             (items.size() <= 1 || isValidTripExpenseItem(items[items.size() - 1]));
-    }
-
-    function isValidTripTotals(totals) {
-      return totals == null || (
-        totals is map &&
-        (
-          (
-            totals.keys().hasOnly(['combustible', 'peaje', 'viatico', 'alojamiento', 'extra']) &&
-            isOptionalNumberInRange(totals, 'combustible', 0, 100000000) &&
-            isOptionalNumberInRange(totals, 'peaje', 0, 100000000) &&
-            isOptionalNumberInRange(totals, 'viatico', 0, 100000000) &&
-            isOptionalNumberInRange(totals, 'alojamiento', 0, 100000000) &&
-            isOptionalNumberInRange(totals, 'extra', 0, 100000000)
-          ) || (
-            totals.keys().hasOnly([
-              'byCategory', 'countsByCategory', 'totalAmount',
-              'advanceAmount', 'balanceDifference', 'itemCount', 'itemsWithPhoto'
-            ]) &&
-            isOptionalNumberInRange(totals, 'totalAmount', 0, 100000000) &&
-            isOptionalNumberInRange(totals, 'advanceAmount', 0, 100000000) &&
-            isOptionalNumberInRange(totals, 'balanceDifference', -100000000, 100000000) &&
-            isOptionalNumberInRange(totals, 'itemCount', 0, 500) &&
-            isOptionalNumberInRange(totals, 'itemsWithPhoto', 0, 500) &&
-            (!('byCategory' in totals) || (totals.byCategory is map && totals.byCategory.keys().size() <= 10)) &&
-            (!('countsByCategory' in totals) || (totals.countsByCategory is map && totals.countsByCategory.keys().size() <= 10))
-          )
-        )
-      );
-    }
-
     function isValidTripExpenseReport(data) {
-      return hasOnlyAllowedFields(data, [
-               'id', 'driverId', 'driverName', 'driverEmail',
-               'createdByEmail', 'createdByName', 'updatedByEmail',
-               'jobId', 'tripTitle', 'plate', 'vin', 'client', 'vehicleInfo',
-               'origin', 'destination', 'startDate', 'endDate',
-               'advanceAmount', 'totalAmount', 'balanceDifference',
-               'itemCount', 'itemsWithPhoto', 'totals',
-               'items', 'status', 'notes', 'adminNote',
-               'reviewedBy', 'reviewedByEmail', 'reviewedByName', 'reviewedAt',
-               'submittedAt', 'approvedAt', 'observedAt',
-               'createdAt', 'updatedAt'
-             ]) &&
-             hasRequiredFields(data, ['driverEmail', 'tripTitle', 'status', 'items', 'createdAt']) &&
-             isOptionalString(data, 'id', 100) &&
-             isValidEmail(data.driverEmail) &&
-             (!('createdByEmail' in data) || data.createdByEmail == null || data.createdByEmail == '' || isValidEmail(data.createdByEmail)) &&
-             isOptionalString(data, 'createdByName', 150) &&
-             (!('updatedByEmail' in data) || data.updatedByEmail == null || data.updatedByEmail == '' || isValidEmail(data.updatedByEmail)) &&
-             isOptionalString(data, 'driverId', 100) &&
-             isOptionalString(data, 'driverName', 150) &&
-             isOptionalString(data, 'jobId', 100) &&
-             data.tripTitle is string && data.tripTitle.size() >= 1 && data.tripTitle.size() <= 200 &&
-             isOptionalString(data, 'plate', 40) &&
-             isOptionalString(data, 'vin', 60) &&
-             isOptionalString(data, 'client', 200) &&
-             isOptionalString(data, 'vehicleInfo', 200) &&
-             isOptionalString(data, 'origin', 200) &&
-             isOptionalString(data, 'destination', 200) &&
-             isOptionalDateValue(data, 'startDate') &&
-             isOptionalDateValue(data, 'endDate') &&
-             isOptionalNumberInRange(data, 'advanceAmount', 0, 100000000) &&
-             isOptionalNumberInRange(data, 'totalAmount', 0, 100000000) &&
-             isOptionalNumberInRange(data, 'balanceDifference', -100000000, 100000000) &&
-             isOptionalNumberInRange(data, 'itemCount', 0, 500) &&
-             isOptionalNumberInRange(data, 'itemsWithPhoto', 0, 500) &&
-             (!('totals' in data) || isValidTripTotals(data.totals)) &&
-             isValidTripExpenseItems(data.items) &&
-             data.status is string && data.status in ['draft', 'submitted', 'approved', 'observed'] &&
-             isOptionalString(data, 'notes', 2000) &&
-             isOptionalString(data, 'adminNote', 2000) &&
-             isOptionalString(data, 'reviewedBy', 150) &&
-             (!('reviewedByEmail' in data) || data.reviewedByEmail == null || data.reviewedByEmail == '' || isValidEmail(data.reviewedByEmail)) &&
-             isOptionalString(data, 'reviewedByName', 150) &&
-             isOptionalTimestampOrEpoch(data, 'reviewedAt') &&
-             isOptionalTimestampOrEpoch(data, 'submittedAt') &&
-             isOptionalTimestampOrEpoch(data, 'approvedAt') &&
-             isOptionalTimestampOrEpoch(data, 'observedAt') &&
-             ((data.createdAt is number && data.createdAt >= 0) || data.createdAt is timestamp) &&
-             isOptionalTimestampOrEpoch(data, 'updatedAt');
+      return data.keys().hasAll(['driverEmail', 'tripTitle', 'status', 'items', 'createdAt']) &&
+             data.driverEmail is string &&
+             data.driverEmail.size() >= 3 &&
+             data.driverEmail.size() <= 150 &&
+             data.tripTitle is string &&
+             data.tripTitle.size() >= 1 &&
+             data.tripTitle.size() <= 200 &&
+             data.status is string &&
+             data.status in ['draft', 'submitted', 'approved', 'observed'] &&
+             data.items is list &&
+             data.items.size() <= 150 &&
+             (data.createdAt is number || data.createdAt is timestamp);
     }
 
     function isValidDriverCreatedOwnership(data) {
       return isEmailMatchingAuth(data.driverEmail) &&
-             (!('createdByEmail' in data) || data.createdByEmail == null || isEmailMatchingAuth(data.createdByEmail));
+             (!('createdByEmail' in data) ||
+              data.createdByEmail == null ||
+              data.createdByEmail == '' ||
+              isEmailMatchingAuth(data.createdByEmail));
     }
 
     function isDriverReviewFieldsCleanOnCreate(data) {
