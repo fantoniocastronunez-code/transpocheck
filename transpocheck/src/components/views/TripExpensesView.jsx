@@ -658,15 +658,19 @@ export default function TripExpensesView({
     const finalTitle = (
       (header.tripTitle || '').trim() ||
       ([header.origin, header.destination].filter(Boolean).join(' → ') ||
-      (header.plate ? `Viaje ${header.plate}` : 'Rendición de Viaje'))
+        (header.plate ? `Viaje ${header.plate}` : 'Rendición de Viaje'))
     ).slice(0, 200);
     const now = Date.now();
     const existing = editingReportId ? reports.find(r => r.id === editingReportId) : null;
     const resolvedCreatedAt = existing?.createdAt || editingMeta.createdAt || now;
+    const hasExistingCreatedBy = Boolean(
+      (existing && 'createdByEmail' in existing) ||
+      (editingReportId && editingMeta.createdByEmail !== null)
+    );
     const resolvedCreatedByEmail =
       existing && 'createdByEmail' in existing
         ? existing.createdByEmail
-        : (editingReportId && editingMeta.createdByEmail !== null ? editingMeta.createdByEmail : normalizedActorEmail);
+        : (editingReportId ? editingMeta.createdByEmail : normalizedActorEmail);
 
     return {
       id: String(reportId).slice(0, 100),
@@ -675,7 +679,9 @@ export default function TripExpensesView({
       driverEmail: effectiveDriverEmail.slice(0, 150),
       driverName: (effectiveDriverName || 'Conductor').slice(0, 150),
       driverId: String(effectiveDriverId || '').slice(0, 100),
-      createdByEmail: resolvedCreatedByEmail ? String(resolvedCreatedByEmail).slice(0, 150) : null,
+      ...(editingReportId && !hasExistingCreatedBy
+        ? {}
+        : { createdByEmail: resolvedCreatedByEmail ? String(resolvedCreatedByEmail).slice(0, 150) : null }),
       client: (header.client || '').trim().slice(0, 200),
       plate: (header.plate || '').trim().toUpperCase().slice(0, 40),
       vehicleInfo: (header.vehicleInfo || '').trim().slice(0, 200),
