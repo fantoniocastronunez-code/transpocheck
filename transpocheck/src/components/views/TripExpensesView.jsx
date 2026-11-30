@@ -776,10 +776,11 @@ export default function TripExpensesView({
     } catch (err) {
       console.error('[ERR-TRIP-SAVE-01] Error guardando rendición:', err);
       if (isPermissionDeniedError(err)) {
+        const readHadError = reportsPermissionError;
         setReportsPermissionError(true);
         const sessionEmail = (auth?.currentUser?.email || normalizedActorEmail || 'sin sesión').toLowerCase().trim();
         showAlert(
-          `❌ [ERR-TRIP-PERM-01] Sin permisos en Firestore para guardar la rendición.\nSesión iniciada: ${sessionEmail}\nConductor rendición: ${effectiveDriverEmail}\nVerifica en Firebase Console → Firestore → Reglas que firestore.rules esté publicado y que "${sessionEmail}" tenga permisos sobre trip_expense_reports.`
+          `❌ [ERR-TRIP-PERM-01] Sin permisos en Firestore para guardar la rendición.\nSesión iniciada: ${sessionEmail}\nConductor rendición: ${effectiveDriverEmail}\nLectura historial: ${readHadError ? 'DENEGADA' : 'OK'} · Op: ${editingReportId ? 'update' : 'create'} (${items.length} ítems)\nVerifica en Firebase Console → Firestore → Reglas que firestore.rules esté publicado.`
         );
       } else {
         const msg = String(err?.message || '').includes('[ERR-TRIP-')

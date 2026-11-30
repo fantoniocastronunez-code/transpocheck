@@ -47,7 +47,7 @@ rules_version = '2';
 //   - submittedAt: number (>= 0), timestamp, or null (optional)
 //   - approvedAt: number (>= 0), timestamp, or null (optional, admin-only modification)
 //   - observedAt: number (>= 0), timestamp, or null (optional, admin-only modification)
-//   - createdAt: number (> 0) or timestamp (required, immutable)
+//   - createdAt: number (>= 0) or timestamp (required, immutable)
 //   - updatedAt: number (>= 0), timestamp, or null (optional)
 //
 // ===============================================================
@@ -87,44 +87,49 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
 
-    // Admins de Rendiciones de Viaje (coincide con isRealAdmin de useFirebase.js)
+    // Admins de Rendiciones de Viaje (coincide con isRealAdmin de useFirebase.js + isAdmin)
     function isTripReportAdmin() {
       return hasTokenEmail() && (
-        tokenEmailLower() == 'fcastro@logisticats.cl' ||
-        tokenEmailLower() == 'hcastro@logisticats.cl' ||
-        tokenEmailLower() == 'gcastronu@gmail.com'
+        isAdmin() ||
+        tokenEmailLower() in [
+          'fcastro@logisticats.cl',
+          'hcastro@logisticats.cl',
+          'gcastronu@gmail.com'
+        ]
       );
     }
 
     function isEmailMatchingAuth(emailVal) {
       return emailVal is string && (
-        emailVal == request.auth.token.email ||
         emailVal == request.auth.token.email.lower() ||
+        emailVal == request.auth.token.email ||
         emailVal.lower() == tokenEmailLower()
       );
     }
 
     // Dueño de la rendición (conductor asignado o quien la creó)
-    // Incluye comparaciones directas con token.email y token.email.lower() para validar queries where('driverEmail', '==', email)
+    // Ordenado para permitir validación estática de queries where('driverEmail', '==', email)
     function isTripReportOwner(data) {
       return hasTokenEmail() && (
-        data.driverEmail == request.auth.token.email ||
-        data.driverEmail == request.auth.token.email.lower() ||
-        ('createdByEmail' in data && (
-          data.createdByEmail == request.auth.token.email ||
-          data.createdByEmail == request.auth.token.email.lower()
+        ('driverEmail' in data && data.driverEmail is string && (
+          data.driverEmail == request.auth.token.email.lower() ||
+          data.driverEmail == request.auth.token.email ||
+          data.driverEmail.lower() == tokenEmailLower()
         )) ||
-        (data.driverEmail is string && data.driverEmail.lower() == tokenEmailLower()) ||
-        ('createdByEmail' in data && data.createdByEmail is string && data.createdByEmail.lower() == tokenEmailLower())
+        ('createdByEmail' in data && data.createdByEmail is string && (
+          data.createdByEmail == request.auth.token.email.lower() ||
+          data.createdByEmail == request.auth.token.email ||
+          data.createdByEmail.lower() == tokenEmailLower()
+        ))
       );
     }
 
-    function hasRequiredFields(fields) {
-      return request.resource.data.keys().hasAll(fields);
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
     }
 
-    function hasOnlyAllowedFields(fields) {
-      return request.resource.data.keys().hasOnly(fields);
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
     }
 
     function areImmutableFieldsUnchanged(fields) {
@@ -133,13 +138,16 @@ service cloud.firestore {
 
     function isValidEmail(email) {
       return email is string &&
+             email.size() >= 3 &&
              email.size() <= 150 &&
              email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
     }
 
     function isValidUrl(url) {
       return url is string &&
-             (url.matches("^https://.*") || url.matches("^http://.*"));
+             url.size() >= 8 &&
+             url.size() <= 2048 &&
+             url.matches("^https?://.*");
     }
 
     function isOptionalString(data, field, maxLen) {
@@ -182,8 +190,8 @@ service cloud.firestore {
              item[field] == null ||
              item[field] == '' ||
              (item[field] is string && (
-               (item[field].size() <= 2048 && isValidUrl(item[field])) ||
-               (item[field].size() <= 350000 && item[field].matches("^data:image/(jpeg|jpg|png|webp|heic|heif);base64,.*"))
+               isValidUrl(item[field]) ||
+               (item[field].size() >= 18 && item[field].size() <= 600000 && item[field][0:11] == 'data:image/')
              ));
     }
 
@@ -232,8 +240,7 @@ service cloud.firestore {
       return items is list &&
              items.size() <= 150 &&
              (items.size() == 0 || isValidTripExpenseItem(items[0])) &&
-             (items.size() <= 1 || isValidTripExpenseItem(items[1])) &&
-             (items.size() <= 2 || isValidTripExpenseItem(items[items.size() - 1]));
+             (items.size() <= 1 || isValidTripExpenseItem(items[items.size() - 1]));
     }
 
     function isValidTripTotals(totals) {
@@ -265,7 +272,7 @@ service cloud.firestore {
     }
 
     function isValidTripExpenseReport(data) {
-      return hasOnlyAllowedFields([
+      return hasOnlyAllowedFields(data, [
                'id', 'driverId', 'driverName', 'driverEmail',
                'createdByEmail', 'createdByName', 'updatedByEmail',
                'jobId', 'tripTitle', 'plate', 'vin', 'client', 'vehicleInfo',
@@ -277,10 +284,10 @@ service cloud.firestore {
                'submittedAt', 'approvedAt', 'observedAt',
                'createdAt', 'updatedAt'
              ]) &&
-             hasRequiredFields(['driverEmail', 'tripTitle', 'status', 'items', 'createdAt']) &&
+             hasRequiredFields(data, ['driverEmail', 'tripTitle', 'status', 'items', 'createdAt']) &&
              isOptionalString(data, 'id', 100) &&
              isValidEmail(data.driverEmail) &&
-             (!('createdByEmail' in data) || data.createdByEmail == null || isValidEmail(data.createdByEmail)) &&
+             (!('createdByEmail' in data) || data.createdByEmail == null || data.createdByEmail == '' || isValidEmail(data.createdByEmail)) &&
              isOptionalString(data, 'createdByName', 150) &&
              (!('updatedByEmail' in data) || data.updatedByEmail == null || data.updatedByEmail == '' || isValidEmail(data.updatedByEmail)) &&
              isOptionalString(data, 'driverId', 100) &&
@@ -312,13 +319,13 @@ service cloud.firestore {
              isOptionalTimestampOrEpoch(data, 'submittedAt') &&
              isOptionalTimestampOrEpoch(data, 'approvedAt') &&
              isOptionalTimestampOrEpoch(data, 'observedAt') &&
-             ((data.createdAt is number && data.createdAt > 0) || data.createdAt is timestamp) &&
+             ((data.createdAt is number && data.createdAt >= 0) || data.createdAt is timestamp) &&
              isOptionalTimestampOrEpoch(data, 'updatedAt');
     }
 
     function isValidDriverCreatedOwnership(data) {
       return isEmailMatchingAuth(data.driverEmail) &&
-             (!('createdByEmail' in data) || isEmailMatchingAuth(data.createdByEmail));
+             (!('createdByEmail' in data) || data.createdByEmail == null || isEmailMatchingAuth(data.createdByEmail));
     }
 
     function isDriverReviewFieldsCleanOnCreate(data) {
@@ -332,9 +339,11 @@ service cloud.firestore {
     }
 
     function isValidDriverStatusTransition(prevData, nextData) {
-      return (prevData.status == 'draft' && nextData.status in ['draft', 'submitted']) ||
-             (prevData.status == 'observed' && nextData.status in ['observed', 'draft', 'submitted']) ||
-             (prevData.status == 'submitted' && nextData.status in ['submitted', 'draft']);
+      return ('status' in prevData && (
+        (prevData.status == 'draft' && nextData.status in ['draft', 'submitted']) ||
+        (prevData.status == 'observed' && nextData.status in ['observed', 'draft', 'submitted']) ||
+        (prevData.status == 'submitted' && nextData.status in ['submitted', 'draft'])
+      ));
     }
 
     // -----------------------------------------------------------------------
@@ -454,7 +463,9 @@ service cloud.firestore {
 
       // Eliminación: Admins pueden borrar cualquiera; conductores solo sus propios borradores ('draft')
       allow delete: if isTripReportAdmin() ||
-                    (isTripReportOwner(resource.data) && resource.data.status == 'draft');
+                    (isTripReportOwner(resource.data) &&
+                     'status' in resource.data &&
+                     resource.data.status == 'draft');
     }
 
     // -----------------------------------------------------------------------
