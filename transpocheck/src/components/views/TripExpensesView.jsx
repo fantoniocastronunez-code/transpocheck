@@ -5,7 +5,7 @@ import {
 import {
   Fuel, Receipt, Utensils, BedDouble, Package, Camera, Upload, Plus, Trash2, Edit2,
   FileSpreadsheet, CheckCircle, AlertCircle, Clock, X, Eye, Calendar, MapPin, Car,
-  Loader2, Send, Save, Filter, Wallet, ChevronDown, ChevronUp
+  Loader2, Send, Save, Filter, Wallet, ChevronDown, ChevronUp, Share2, Copy, FileDown, FileText
 } from 'lucide-react';
 import InAppCamera from '../ui/InAppCamera';
 import { auth, uploadImageToStorage } from '../../hooks/useFirebase';
@@ -15,8 +15,10 @@ import {
   formatMoney,
   getAssignableDrivers,
   safeStorageSetJson,
-  safeStorageRemove
+  safeStorageRemove,
+  copyTextToClipboard
 } from '../../utils/helpers';
+import { getPlatformConfig } from '../../utils/platformConfig';
 import {
   TRIP_EXPENSE_CATEGORIES,
   TRIP_REPORT_STATUS_META,
@@ -24,6 +26,11 @@ import {
   exportTripReportToExcel,
   exportMultipleTripReportsToExcel
 } from '../../utils/tripExpenseExport';
+import {
+  generateTripReportWhatsAppText,
+  buildTripReportPDFDoc,
+  getTripReportPdfFileName
+} from '../../utils/tripExpensePdf';
 
 const CATEGORY_UI_MAP = {
   combustible: {
@@ -226,6 +233,9 @@ export default function TripExpensesView({
   // Estados UI auxiliares
   const [isSaving, setIsSaving] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+  const [shareModal, setShareModal] = useState(null);
+  const [shareModalCopied, setShareModalCopied] = useState(false);
   const [cameraConfig, setCameraConfig] = useState({ isOpen: false, title: '', target: null });
   const [viewingPhoto, setViewingPhoto] = useState(null);
   const [expandedReportId, setExpandedReportId] = useState(null);
@@ -813,6 +823,56 @@ export default function TripExpensesView({
     }
   };
 
+  const shareReportViaWhatsApp = async (report) => {
+    if (!report || isSharing) return;
+    setIsSharing(true);
+    try {
+      const textToShare = generateTripReportWhatsAppText(report);
+      const copiedOk = await copyTextToClipboard(textToShare);
+      const fileName = getTripReportPdfFileName(report);
+      const docPDF = await buildTripReportPDFDoc(report);
+      const pdfBlob = docPDF.output('blob');
+      const file = new File([pdfBlob], fileName, { type: 'application/pdf' });
+      const canShareFile = Boolean(navigator.canShare && navigator.canShare({ files: [file] }));
+
+      if (getPlatformConfig().share.alwaysUseTwoStepPdfModal) {
+        setShareModalCopied(copiedOk);
+        setShareModal({ file, fileName, textToShare, docPDF, copiedOk, canShareFile, autoDownloaded: false });
+      } else if (canShareFile) {
+        try {
+          showAlert(copiedOk
+            ? '✅ Texto copiado al portapapeles. Abriendo hoja para compartir PDF en WhatsApp...'
+            : 'Abriendo hoja para compartir PDF... (Si no se copió el texto, podrás copiarlo manualmente).');
+          await navigator.share({ files: [file], title: fileName });
+        } catch (shareErr) {
+          if (shareErr?.name !== 'AbortError') {
+            showAlert(null);
+            setShareModalCopied(copiedOk);
+            setShareModal({ file, fileName, textToShare, docPDF, copiedOk, canShareFile, autoDownloaded: false });
+          }
+        }
+      } else {
+        docPDF.save(fileName);
+        setShareModalCopied(copiedOk);
+        setShareModal({ file, fileName, textToShare, docPDF, copiedOk, canShareFile: false, autoDownloaded: true });
+      }
+    } catch (err) {
+      console.error('[ERR-TRIP-PDF-01] Error preparando PDF/WhatsApp de rendición:', err);
+      showAlert(`❌ [ERR-TRIP-PDF-01] No se pudo generar el PDF para compartir: ${err.message || 'Error inesperado'}`);
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
+  const handleShareCurrentReport = async () => {
+    if (isSharing) return;
+    if (items.length === 0) {
+      return showAlert('❌ [ERR-TRIP-PDF-02] Agrega al menos un gasto antes de compartir la rendición.');
+    }
+    const previewReport = await buildReportPayload(editingReportId || 'preview', editingReportStatus, items);
+    await shareReportViaWhatsApp(previewReport);
+  };
+
   const handleExportSavedReport = async (rep) => {
     if (isExporting) return;
     setIsExporting(true);
@@ -882,6 +942,102 @@ export default function TripExpensesView({
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
+      {/* Modal de Compartir PDF y Texto por WhatsApp (compatible iOS / Android / Desktop) */}
+      {shareModal && (
+        <div className="fixed inset-0 bg-slate-950/85 z-[260] flex items-center justify-center p-4" onClick={() => setShareModal(null)}>
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-xl w-full max-w-sm flex flex-col items-center text-center border border-slate-200 dark:border-slate-800 shadow-xl max-h-[92dvh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="w-12 h-12 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 rounded-full flex items-center justify-center mb-3 shrink-0">
+              <FileText className="w-6 h-6" />
+            </div>
+            <h3 className="font-black text-lg mb-1 text-slate-800 dark:text-slate-100">¡Rendición Lista!</h3>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-3 leading-relaxed">
+              {shareModal.autoDownloaded
+                ? 'El PDF se descargó a tu dispositivo y el texto quedó copiado al portapapeles para pegar en WhatsApp.'
+                : 'Comparte el archivo PDF o envía el resumen formateado directo a WhatsApp (el texto ya fue copiado si tu navegador lo permitió).'}
+            </p>
+
+            <div className="w-full mb-3 text-left bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Resumen para WhatsApp</span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await copyTextToClipboard(shareModal.textToShare);
+                    if (ok) {
+                      setShareModalCopied(true);
+                      setTimeout(() => setShareModalCopied(false), 2000);
+                    } else {
+                      showAlert('❌ [ERR-TRIP-CLIP-01] Tu navegador bloqueó el copiado automático. Mantén presionado el texto para copiarlo.');
+                    }
+                  }}
+                  className="text-[11px] font-bold px-2 py-1 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800 flex items-center gap-1 cursor-pointer"
+                >
+                  {shareModalCopied ? <><CheckCircle className="w-3 h-3 text-emerald-500" /> Copiado</> : <><Copy className="w-3 h-3" /> Copiar Texto</>}
+                </button>
+              </div>
+              <textarea
+                readOnly
+                rows={5}
+                value={shareModal.textToShare}
+                onFocus={(e) => e.target.select()}
+                className="w-full bg-transparent text-xs font-mono text-slate-700 dark:text-slate-200 resize-none outline-none leading-snug whitespace-pre-wrap"
+              />
+            </div>
+
+            {shareModal.canShareFile && (
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.share({ files: [shareModal.file], title: shareModal.fileName })
+                    .then(() => {
+                      if (!getPlatformConfig().share.keepModalOpenAfterPdfShare) setShareModal(null);
+                    })
+                    .catch(err => {
+                      if (err?.name !== 'AbortError') {
+                        showAlert('⚠️ [ERR-TRIP-SHARE-01] Tu dispositivo no permitió compartir el archivo directamente. Se descargará el PDF.');
+                        shareModal.docPDF.save(shareModal.fileName);
+                        setShareModal(null);
+                      }
+                    });
+                }}
+                className="w-full bg-[#25D366] hover:bg-[#128C7E] text-white font-bold py-3 rounded-xl flex justify-center items-center gap-2 mb-2 transition-colors shadow-md text-sm cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" /> Compartir PDF (Archivo)
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                window.open(`https://wa.me/?text=${encodeURIComponent(shareModal.textToShare)}`, '_blank', 'noopener,noreferrer');
+              }}
+              className="w-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 font-bold py-2.5 rounded-xl flex justify-center items-center gap-2 mb-2 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition-colors text-xs cursor-pointer"
+            >
+              Enviar Texto Formateado a WhatsApp
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                shareModal.docPDF.save(shareModal.fileName);
+                setShareModal(null);
+              }}
+              className="w-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold py-2.5 rounded-xl flex justify-center items-center gap-2 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors text-xs cursor-pointer"
+            >
+              <FileDown className="w-4 h-4" /> Descargar PDF al Dispositivo
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShareModal(null)}
+              className="w-full text-slate-400 dark:text-slate-500 text-xs font-bold py-2.5 mt-1 uppercase tracking-widest hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Lightbox Foto Completa */}
       {viewingPhoto && (
         <div className="fixed inset-0 bg-slate-950/85 z-[250] flex items-center justify-center p-4" onClick={() => setViewingPhoto(null)}>
@@ -1016,7 +1172,16 @@ export default function TripExpensesView({
                   className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
                 >
                   {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
-                  Exportar Excel
+                  Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShareCurrentReport}
+                  disabled={isSharing || items.length === 0}
+                  className="px-3.5 py-2.5 bg-[#25D366] hover:bg-[#128C7E] text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
+                >
+                  {isSharing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
+                  WhatsApp PDF
                 </button>
               </div>
             </div>
@@ -1775,6 +1940,15 @@ export default function TripExpensesView({
                           className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-bold flex items-center gap-1 cursor-pointer"
                         >
                           <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => shareReportViaWhatsApp(rep)}
+                          disabled={isSharing}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#128C7E] text-white text-xs font-bold flex items-center gap-1 shadow-sm disabled:opacity-50 cursor-pointer"
+                          title="Compartir PDF por WhatsApp y copiar resumen"
+                        >
+                          {isSharing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />} WhatsApp
                         </button>
                         {(isAdminView || rep.status !== 'approved') && (
                           <button
