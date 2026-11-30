@@ -551,9 +551,6 @@ export default function TripExpensesView({
     if (amt <= 0) {
       return showAlert('❌ [ERR-TRIP-ITEM-02] Ingresa un monto válido mayor a $0.');
     }
-    if (!isValidImageSource(itemForm.photoUrl)) {
-      return showAlert('❌ [ERR-TRIP-ITEM-03] Adjunta la foto de la boleta o comprobante de este gasto.');
-    }
 
     const nextItem = sanitizeTripItem({
       id: editingItemId || `ti_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -709,11 +706,6 @@ export default function TripExpensesView({
     if (!effectiveDriverEmail) return showAlert('❌ [ERR-TRIP-VAL-01] Selecciona el conductor responsable de la rendición.');
     if (items.length === 0) return showAlert('❌ [ERR-TRIP-VAL-02] Agrega al menos un gasto a la rendición antes de guardar.');
 
-    const itemWithoutPhoto = items.find(it => !isValidImageSource(it.photoUrl));
-    if (itemWithoutPhoto) {
-      return showAlert(`❌ [ERR-TRIP-VAL-03] El gasto "${itemWithoutPhoto.description}" no tiene fotografía de boleta adjunta. Toca Editar para adjuntarla.`);
-    }
-
     setIsSaving(true);
     const reportId = editingReportId || draftReportId || createDraftReportId();
     if (!editingReportId && draftReportId !== reportId) {
@@ -779,7 +771,7 @@ export default function TripExpensesView({
       showAlert(
         targetStatus === 'draft'
           ? '✅ [OK-TRIP-DRAFT-01] Borrador guardado en la nube. Puedes seguir agregando gastos o exportar a Excel.'
-          : '✅ [OK-TRIP-SAVE-01] Rendición de viaje enviada con fotos y totales actualizados.'
+          : '✅ [OK-TRIP-SAVE-01] Rendición de viaje enviada con totales actualizados.'
       );
     } catch (err) {
       console.error('[ERR-TRIP-SAVE-01] Error guardando rendición:', err);
@@ -1420,11 +1412,11 @@ export default function TripExpensesView({
               )}
             </div>
 
-            {/* BLOQUE DE FOTOS (Boleta obligatoria + Estanque opcional para combustible) */}
+            {/* BLOQUE DE FOTOS (Boleta y Estanque opcionales) */}
             <div className={`grid grid-cols-1 ${activeCategory === 'combustible' ? 'sm:grid-cols-2' : ''} gap-3`}>
               <div className={`border-2 border-dashed rounded-xl p-3 ${itemForm.photoUrl ? 'border-emerald-400 bg-emerald-50/40 dark:bg-emerald-950/20' : 'border-slate-300 dark:border-slate-700'}`}>
                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-                  Foto Boleta / Comprobante *
+                  Foto Boleta / Comprobante (Opcional)
                 </p>
                 {itemForm.photoUrl ? (
                   <div className="flex items-center gap-3">
@@ -1577,8 +1569,8 @@ export default function TripExpensesView({
                           <button
                             type="button"
                             onClick={() => handleEditItem(item)}
-                            className="w-12 h-12 rounded-lg border-2 border-dashed border-amber-400 bg-amber-50 dark:bg-amber-950/30 flex flex-col items-center justify-center text-[9px] font-black text-amber-700 dark:text-amber-300 shrink-0 cursor-pointer"
-                            title="Sin foto adjunta — toca para agregar"
+                            className="w-12 h-12 rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/60 flex flex-col items-center justify-center text-[9px] font-black text-slate-500 dark:text-slate-400 shrink-0 cursor-pointer"
+                            title="Sin foto adjunta (opcional) — toca para agregar"
                           >
                             <Camera className="w-3.5 h-3.5 mb-0.5" />
                             Sin foto
@@ -1641,7 +1633,7 @@ export default function TripExpensesView({
                 className="flex-[2] py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
               >
                 {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                {isSaving ? 'Subiendo fotos y guardando...' : `Enviar Rendición (${formatMoney(totals.totalAmount)})`}
+                {isSaving ? 'Guardando rendición...' : `Enviar Rendición (${formatMoney(totals.totalAmount)})`}
               </button>
             </div>
           </div>
