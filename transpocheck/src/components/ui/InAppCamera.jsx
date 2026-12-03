@@ -1,8 +1,57 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Camera, X, CheckCircle, RefreshCw, RefreshCcw, Edit3, AlertCircle, AlertTriangle } from 'lucide-react';
+import { Camera, X, CheckCircle, RefreshCw, Edit3, AlertCircle, AlertTriangle, Loader2 } from 'lucide-react';
 import { safeStorageSet } from '../../utils/helpers';
 import { getPlatformConfig, classifyCamerasForPlatform, acquireCameraStreamForPlatform } from '../../utils/platformConfig';
+
+const dataUrlToJpegBlob = (dataUrl) => {
+  const parts = dataUrl.split(',');
+  const byteString = atob(parts[1]);
+  const bytes = new Uint8Array(byteString.length);
+  for (let i = 0; i < byteString.length; i += 1) {
+    bytes[i] = byteString.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: 'image/jpeg' });
+};
+
+const canvasToJpegFile = (canvas, filename, quality = 0.9) =>
+  new Promise((resolve, reject) => {
+    let settled = false;
+    const finishFromDataUrl = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        const blob = dataUrlToJpegBlob(dataUrl);
+        resolve(new File([blob], filename, { type: 'image/jpeg' }));
+      } catch (err) {
+        reject(err);
+      }
+    };
+
+    const fallbackTimer = setTimeout(finishFromDataUrl, 1500);
+
+    try {
+      if (typeof canvas.toBlob === 'function') {
+        canvas.toBlob((blob) => {
+          if (settled) return;
+          clearTimeout(fallbackTimer);
+          if (blob) {
+            settled = true;
+            resolve(new File([blob], filename, { type: 'image/jpeg' }));
+          } else {
+            finishFromDataUrl();
+          }
+        }, 'image/jpeg', quality);
+      } else {
+        clearTimeout(fallbackTimer);
+        finishFromDataUrl();
+      }
+    } catch {
+      clearTimeout(fallbackTimer);
+      finishFromDataUrl();
+    }
+  });
 
 export default function InAppCamera({ isOpen, onClose, onCapture, title, enableAnnotation = false }) {
   const platformConfig = getPlatformConfig();
@@ -14,6 +63,8 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
   const [activeZoomLabel, setActiveZoomLabel] = useState(0.5);
   const [isManualOverride, setIsManualOverride] = useState(false);
   const [isSwitchingLens, setIsSwitchingLens] = useState(false);
+  const [isCameraReady, setIsCameraReady] = useState(false);
+  const [isCapturing, setIsCapturing] = useState(false);
   const [cameraError, setCameraError] = useState(null);
   const [toastMessage, setToastMessage] = useState(null);
   const videoRef = useRef(null);
@@ -25,12 +76,19 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
   const currentDeviceIdRef = useRef(null);
   const streamRef = useRef(null);
   const toastTimeoutRef = useRef(null);
+  const sessionIdRef = useRef(0);
+  const isOpenRef = useRef(isOpen);
+  const isCapturingRef = useRef(false);
 
   // States for Photo Annotation
   const [previewImage, setPreviewImage] = useState(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasDrawing, setHasDrawing] = useState(false);
   const canvasRef = useRef(null);
+
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
 
   // Sync stream ref
   useEffect(() => {
@@ -50,12 +108,30 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
     }, 3500);
   };
 
+  const stopStreamTracks = (targetStream) => {
+    if (!targetStream) return;
+    targetStream.getTracks().forEach(t => {
+      try { t.stop(); } catch { /* ignore */ }
+    });
+  };
+
   const stopActiveTracks = () => {
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach(t => {
-        try { t.stop(); } catch (e) { /* ignore */ }
-      });
+      stopStreamTracks(streamRef.current);
       streamRef.current = null;
+    }
+    if (videoRef.current && videoRef.current.srcObject) {
+      try { videoRef.current.srcObject = null; } catch { /* ignore */ }
+    }
+    setIsCameraReady(false);
+  };
+
+  const applyActiveStream = (nextStream, nextDeviceId) => {
+    streamRef.current = nextStream;
+    setStream(nextStream);
+    if (nextDeviceId !== undefined) {
+      currentDeviceIdRef.current = nextDeviceId;
+      setCurrentDeviceId(nextDeviceId);
     }
   };
 
@@ -66,18 +142,30 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
   const safeGetUserMedia = (targetDeviceId) =>
     acquireCameraStreamForPlatform(platformConfig, targetDeviceId);
 
-  const startCamera = async (isFirst = false) => {
+  const startCamera = async () => {
+    const mySessionId = ++sessionIdRef.current;
     setCameraError(null);
+    setIsCameraReady(false);
     stopActiveTracks();
 
     try {
       // 1. Abrir cámara base por defecto
       let initialStream = await safeGetUserMedia(null);
+      if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+        stopStreamTracks(initialStream);
+        return;
+      }
+
       let activeTrack = initialStream.getVideoTracks()[0];
       let activeDeviceId = activeTrack?.getSettings()?.deviceId || null;
 
       // 2. Enumerate devices para conocer el hardware físico del teléfono
       const devs = await navigator.mediaDevices.enumerateDevices();
+      if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+        stopStreamTracks(initialStream);
+        return;
+      }
+
       const { main, ultra, tele, cameras } = classifyCameras(devs, activeDeviceId);
 
       setDevices(cameras);
@@ -96,7 +184,6 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
 
       // Decidir si iniciamos en 0.5x (por preferencia de checklist) o 1x
       let currentActiveStream = initialStream;
-      let chosenZoom = 0.5;
 
       if (hasNativeZoom && caps.zoom.min <= 0.6) {
         // La cámara principal soporta zoom ultra-wide nativo
@@ -110,9 +197,15 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
       } else if (ultra && ultra.deviceId && ultra.deviceId !== activeDeviceId) {
         // Cambiar al lente ultra gran angular físico
         try {
-          initialStream.getTracks().forEach(t => t.stop());
-          await new Promise(r => setTimeout(r, 60)); // Breve pausa para liberar sensor en iOS/Android
+          stopStreamTracks(initialStream);
+          await new Promise(r => setTimeout(r, 150)); // Pausa para liberar sensor en iOS/Android
+          if (!isOpenRef.current || sessionIdRef.current !== mySessionId) return;
+
           const ultraStream = await safeGetUserMedia(ultra.deviceId);
+          if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+            stopStreamTracks(ultraStream);
+            return;
+          }
           currentActiveStream = ultraStream;
           activeTrack = ultraStream.getVideoTracks()[0];
           activeDeviceId = activeTrack?.getSettings()?.deviceId || ultra.deviceId;
@@ -120,24 +213,32 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
           setActiveZoomLabel(0.5);
         } catch (switchErr) {
           console.warn("[ERR-CAM-START-02] No se pudo conmutar a ultra gran angular inicial:", switchErr);
+          if (!isOpenRef.current || sessionIdRef.current !== mySessionId) return;
           // Si falló cambiar a ultra, recuperamos la principal a 1x
           currentActiveStream = await safeGetUserMedia(main?.deviceId || null);
+          if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+            stopStreamTracks(currentActiveStream);
+            return;
+          }
           activeTrack = currentActiveStream.getVideoTracks()[0];
           activeDeviceId = activeTrack?.getSettings()?.deviceId || null;
-          chosenZoom = 1;
           setActiveZoomLabel(1);
           setDigitalZoom(1);
         }
       } else {
         // Dispositivo sin ultra gran angular físico ni zoom nativo < 1
-        chosenZoom = 1;
         setActiveZoomLabel(1);
         setDigitalZoom(1);
       }
 
-      setCurrentDeviceId(activeDeviceId);
-      setStream(currentActiveStream);
+      if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+        stopStreamTracks(currentActiveStream);
+        return;
+      }
+
+      applyActiveStream(currentActiveStream, activeDeviceId);
     } catch (error) {
+      if (!isOpenRef.current || sessionIdRef.current !== mySessionId) return;
       console.error("[ERR-CAM-INIT-01] Error iniciando cámara:", error);
       setCameraError({
         code: "[ERR-CAM-INIT-01]",
@@ -177,14 +278,19 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
         // Intento 2: Conmutar al lente físico ultra gran angular si existe
         const ultraCam = ultraCameraRef.current;
         if (ultraCam && ultraCam.deviceId && ultraCam.deviceId !== currentDeviceIdRef.current) {
+          const mySessionId = sessionIdRef.current;
+          setIsCameraReady(false);
           stopActiveTracks();
-          await new Promise(r => setTimeout(r, 60)); // Pausa de liberación de hardware
+          await new Promise(r => setTimeout(r, 150)); // Pausa de liberación de hardware
           try {
             const newStream = await safeGetUserMedia(ultraCam.deviceId);
+            if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+              stopStreamTracks(newStream);
+              return;
+            }
             const newTrack = newStream.getVideoTracks()[0];
             const newId = newTrack?.getSettings()?.deviceId || ultraCam.deviceId;
-            setCurrentDeviceId(newId);
-            setStream(newStream);
+            applyActiveStream(newStream, newId);
             setDigitalZoom(1);
             setIsSwitchingLens(false);
             return;
@@ -208,23 +314,31 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
 
         // Si estamos actualmente en el lente ultra (o tele) y tenemos la cámara principal identificada, conmutar a la principal
         if (mainCam && mainCam.deviceId && mainCam.deviceId !== currentDeviceIdRef.current) {
+          const mySessionId = sessionIdRef.current;
+          setIsCameraReady(false);
           stopActiveTracks();
-          await new Promise(r => setTimeout(r, 60));
+          await new Promise(r => setTimeout(r, 150));
           try {
             const newStream = await safeGetUserMedia(mainCam.deviceId);
+            if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+              stopStreamTracks(newStream);
+              return;
+            }
             workingStream = newStream;
             const newTrack = newStream.getVideoTracks()[0];
             const newId = newTrack?.getSettings()?.deviceId || mainCam.deviceId;
-            setCurrentDeviceId(newId);
-            setStream(newStream);
+            applyActiveStream(newStream, newId);
           } catch (switchErr) {
             console.error("[ERR-CAM-ZOOM-1XSW] Error conmutando a cámara principal:", switchErr);
             showToast("Error al volver al lente 1x. [ERR-CAM-ZOOM-1XSW]");
             // Fallback a environment estándar
             const fallbackStream = await safeGetUserMedia(null);
+            if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+              stopStreamTracks(fallbackStream);
+              return;
+            }
             workingStream = fallbackStream;
-            setCurrentDeviceId(fallbackStream.getVideoTracks()[0]?.getSettings()?.deviceId || null);
-            setStream(fallbackStream);
+            applyActiveStream(fallbackStream, fallbackStream.getVideoTracks()[0]?.getSettings()?.deviceId || null);
           }
         }
 
@@ -255,13 +369,18 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
           try {
             let teleStream = activeStream;
             if (teleCam.deviceId !== currentDeviceIdRef.current) {
+              const mySessionId = sessionIdRef.current;
+              setIsCameraReady(false);
               stopActiveTracks();
-              await new Promise(r => setTimeout(r, 60));
+              await new Promise(r => setTimeout(r, 150));
               teleStream = await safeGetUserMedia(teleCam.deviceId);
+              if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+                stopStreamTracks(teleStream);
+                return;
+              }
               const newTrack = teleStream.getVideoTracks()[0];
               const newId = newTrack?.getSettings()?.deviceId || teleCam.deviceId;
-              setCurrentDeviceId(newId);
-              setStream(teleStream);
+              applyActiveStream(teleStream, newId);
             }
 
             const teleTrack = teleStream?.getVideoTracks()[0];
@@ -296,34 +415,47 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
         const mainCam = mainCameraRef.current;
         let workingStream = streamRef.current;
         if (mainCam && mainCam.deviceId && mainCam.deviceId !== currentDeviceIdRef.current) {
+          const mySessionId = sessionIdRef.current;
+          setIsCameraReady(false);
           stopActiveTracks();
-          await new Promise(r => setTimeout(r, 60));
+          await new Promise(r => setTimeout(r, 150));
           try {
             const newStream = await safeGetUserMedia(mainCam.deviceId);
+            if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+              stopStreamTracks(newStream);
+              return;
+            }
             workingStream = newStream;
             const newTrack = newStream.getVideoTracks()[0];
             const newId = newTrack?.getSettings()?.deviceId || mainCam.deviceId;
-            setCurrentDeviceId(newId);
-            setStream(newStream);
+            applyActiveStream(newStream, newId);
           } catch (e) {
             console.warn("[ERR-CAM-ZOOM-3X-MAIN] Error cambiando a cámara principal para zoom 3x:", e);
             try {
               const fallbackStream = await safeGetUserMedia(null);
+              if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+                stopStreamTracks(fallbackStream);
+                return;
+              }
               workingStream = fallbackStream;
-              setCurrentDeviceId(fallbackStream.getVideoTracks()[0]?.getSettings()?.deviceId || null);
-              setStream(fallbackStream);
+              applyActiveStream(fallbackStream, fallbackStream.getVideoTracks()[0]?.getSettings()?.deviceId || null);
             } catch (fbErr) {
               console.warn("[ERR-CAM-ZOOM-3X-FB] Fallback environment falló:", fbErr);
             }
           }
         } else if (platformConfig.camera.allowFallbackToEnvWhenNoMainIn3x && !mainCam?.deviceId && currentDeviceIdRef.current === ultraCameraRef.current?.deviceId) {
+          const mySessionId = sessionIdRef.current;
+          setIsCameraReady(false);
           stopActiveTracks();
-          await new Promise(r => setTimeout(r, 60));
+          await new Promise(r => setTimeout(r, 150));
           try {
             const fallbackStream = await safeGetUserMedia(null);
+            if (!isOpenRef.current || sessionIdRef.current !== mySessionId) {
+              stopStreamTracks(fallbackStream);
+              return;
+            }
             workingStream = fallbackStream;
-            setCurrentDeviceId(fallbackStream.getVideoTracks()[0]?.getSettings()?.deviceId || null);
-            setStream(fallbackStream);
+            applyActiveStream(fallbackStream, fallbackStream.getVideoTracks()[0]?.getSettings()?.deviceId || null);
           } catch (fbErr) {
             console.warn("[ERR-CAM-ZOOM-3X-IOSFB] Fallback environment en iOS falló:", fbErr);
           }
@@ -366,22 +498,31 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
   };
 
   useEffect(() => {
+    isOpenRef.current = isOpen;
     if (isOpen) {
       setCameraError(null);
       setPreviewImage(null);
       setHasDrawing(false);
       setIsDrawing(false);
       setIsManualOverride(false);
-      startCamera(true);
+      setIsCapturing(false);
+      isCapturingRef.current = false;
+      setIsCameraReady(false);
+      startCamera();
     } else {
+      sessionIdRef.current += 1;
       stopActiveTracks();
       setStream(null);
       setDevices([]);
+      currentDeviceIdRef.current = null;
       setCurrentDeviceId(null);
       setLandscapeAngle(0);
       setIsManualOverride(false);
       setActiveZoomLabel(0.5);
       setDigitalZoom(1);
+      setIsCapturing(false);
+      isCapturingRef.current = false;
+      setIsCameraReady(false);
       setPreviewImage(null);
       setHasDrawing(false);
       setIsDrawing(false);
@@ -389,6 +530,7 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
       setToastMessage(null);
     }
     return () => {
+      sessionIdRef.current += 1;
       stopActiveTracks();
       if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
     };
@@ -400,13 +542,28 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
     setLandscapeAngle(prev => prev === 0 ? -90 : 0);
   };
 
+  const syncVideoReadiness = () => {
+    const video = videoRef.current;
+    if (!video) return false;
+    const ready = video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= 2;
+    if (ready) {
+      setIsCameraReady(true);
+    }
+    return ready;
+  };
+
   // Conectar el video al reproductor web
   useEffect(() => {
     if (isOpen && stream && videoRef.current) {
-      videoRef.current.srcObject = stream;
-      videoRef.current.play().catch(e => {
-        console.warn("[ERR-CAM-PLAY] Autoplay bloqueado:", e);
-      });
+      const video = videoRef.current;
+      video.srcObject = stream;
+      video.play()
+        .then(() => {
+          syncVideoReadiness();
+        })
+        .catch(e => {
+          console.warn("[ERR-CAM-PLAY] Autoplay bloqueado:", e);
+        });
     }
   }, [isOpen, stream]);
 
@@ -435,68 +592,120 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
     return () => window.removeEventListener('deviceorientation', handleOrientation);
   }, [isOpen, isManualOverride]);
 
-  const takeInAppPhoto = () => {
-    if (!videoRef.current) return;
+  const ensureVideoFrameReady = async (video) => {
+    if (!video) return false;
+    if (video.paused) {
+      try {
+        await video.play();
+      } catch (e) {
+        console.warn("[ERR-CAM-PLAY-TAP] No se pudo reanudar el video al capturar:", e);
+      }
+    }
+    if (video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= 2) {
+      return true;
+    }
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      if (!isOpenRef.current) return false;
+      await new Promise(r => setTimeout(r, 80));
+      if (video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= 2) {
+        setIsCameraReady(true);
+        return true;
+      }
+    }
+    return video.videoWidth > 0 && video.videoHeight > 0;
+  };
 
+  const takeInAppPhoto = async () => {
+    if (isCapturingRef.current || isSwitchingLens) return;
     const video = videoRef.current;
-    if (video.videoWidth === 0 || video.videoHeight === 0) {
-      showToast("La cámara se está inicializando. Intenta en un segundo. [ERR-CAM-BUSY]");
+    if (!video) return;
+
+    const activeTrack = streamRef.current?.getVideoTracks?.()[0];
+    if (streamRef.current && (!activeTrack || activeTrack.readyState === 'ended')) {
+      showToast("Reconectando cámara... Intenta de nuevo en un instante. [ERR-CAM-TRACK-01]");
+      startCamera();
       return;
     }
 
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    if (platformConfig.camera.highQualityCanvasSmoothing) {
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-    }
+    isCapturingRef.current = true;
+    setIsCapturing(true);
 
-    const needsRotation = (landscapeAngle !== 0) && (video.videoHeight > video.videoWidth);
-    const applyRotationNow = needsRotation && !enableAnnotation;
+    try {
+      const ready = await ensureVideoFrameReady(video);
+      if (!isOpenRef.current) return;
 
-    const currentZoom = digitalZoom || 1;
-    const sx = (video.videoWidth - (video.videoWidth / currentZoom)) / 2;
-    const sy = (video.videoHeight - (video.videoHeight / currentZoom)) / 2;
-    const sWidth = video.videoWidth / currentZoom;
-    const sHeight = video.videoHeight / currentZoom;
-
-    // LIMITAR LA RESOLUCIÓN PARA EVITAR QUE toDataURL CONGELE LA PANTALLA
-    const MAX_DIMENSION = 1920;
-    let scale = 1;
-    if (sWidth > MAX_DIMENSION || sHeight > MAX_DIMENSION) {
-      scale = MAX_DIMENSION / Math.max(sWidth, sHeight);
-    }
-
-    const drawWidth = sWidth * scale;
-    const drawHeight = sHeight * scale;
-
-    if (applyRotationNow) {
-      canvas.width = drawHeight;
-      canvas.height = drawWidth;
-      ctx.translate(canvas.width / 2, canvas.height / 2);
-      ctx.rotate(-landscapeAngle * Math.PI / 180);
-      ctx.drawImage(video, sx, sy, sWidth, sHeight, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
-    } else {
-      // Dibujamos sin rotar para que el usuario pueda hacer anotaciones de forma natural
-      canvas.width = drawWidth;
-      canvas.height = drawHeight;
-      ctx.drawImage(video, sx, sy, sWidth, sHeight, 0, 0, drawWidth, drawHeight);
-    }
-
-    if (enableAnnotation) {
-      setPreviewImage(canvas.toDataURL('image/jpeg', 0.85));
-      stopActiveTracks();
-      return;
-    }
-
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        showToast("Error al procesar la fotografía. [ERR-CAM-BLOB-01]");
+      if (!ready) {
+        showToast("La cámara se está inicializando. Intenta en un segundo. [ERR-CAM-BUSY]");
         return;
       }
-      onCapture(new File([blob], "photo_capture.jpg", { type: "image/jpeg" }));
+
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        showToast("No se pudo inicializar el lienzo de captura. [ERR-CAM-CTX-01]");
+        return;
+      }
+
+      if (platformConfig.camera.highQualityCanvasSmoothing) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+      }
+
+      const needsRotation = (landscapeAngle !== 0) && (video.videoHeight > video.videoWidth);
+      const applyRotationNow = needsRotation && !enableAnnotation;
+
+      const currentZoom = digitalZoom || 1;
+      const sx = (video.videoWidth - (video.videoWidth / currentZoom)) / 2;
+      const sy = (video.videoHeight - (video.videoHeight / currentZoom)) / 2;
+      const sWidth = video.videoWidth / currentZoom;
+      const sHeight = video.videoHeight / currentZoom;
+
+      // LIMITAR LA RESOLUCIÓN PARA EVITAR QUE toDataURL/toBlob CONGELE LA PANTALLA
+      const MAX_DIMENSION = 1920;
+      let scale = 1;
+      if (sWidth > MAX_DIMENSION || sHeight > MAX_DIMENSION) {
+        scale = MAX_DIMENSION / Math.max(sWidth, sHeight);
+      }
+
+      const drawWidth = Math.max(1, Math.round(sWidth * scale));
+      const drawHeight = Math.max(1, Math.round(sHeight * scale));
+
+      try {
+        if (applyRotationNow) {
+          canvas.width = drawHeight;
+          canvas.height = drawWidth;
+          ctx.translate(canvas.width / 2, canvas.height / 2);
+          ctx.rotate(-landscapeAngle * Math.PI / 180);
+          ctx.drawImage(video, sx, sy, sWidth, sHeight, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+        } else {
+          // Dibujamos sin rotar para que el usuario pueda hacer anotaciones de forma natural
+          canvas.width = drawWidth;
+          canvas.height = drawHeight;
+          ctx.drawImage(video, sx, sy, sWidth, sHeight, 0, 0, drawWidth, drawHeight);
+        }
+      } catch (drawErr) {
+        console.error("[ERR-CAM-DRAW-01] Error dibujando frame de video:", drawErr);
+        showToast("No se pudo capturar el cuadro de la cámara. Intenta nuevamente. [ERR-CAM-DRAW-01]");
+        return;
+      }
+
+      if (enableAnnotation) {
+        setPreviewImage(canvas.toDataURL('image/jpeg', 0.88));
+        stopActiveTracks();
+        return;
+      }
+
+      const capturedFile = await canvasToJpegFile(canvas, "photo_capture.jpg", 0.9);
+      if (!isOpenRef.current) return;
+      onCapture(capturedFile);
       onClose();
-    }, 'image/jpeg', 0.95);
+    } catch (err) {
+      console.error("[ERR-CAM-BLOB-01] Error al procesar fotografía:", err);
+      showToast("Error al procesar la fotografía. [ERR-CAM-BLOB-01]");
+    } finally {
+      isCapturingRef.current = false;
+      setIsCapturing(false);
+    }
   };
 
   // --- ANNOTATION LOGIC ---
@@ -588,49 +797,56 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
     }
   };
 
-  const confirmAnnotation = () => {
-    if (!canvasRef.current) return;
-    const canvas = canvasRef.current;
+  const confirmAnnotation = async () => {
+    if (!canvasRef.current || isCapturingRef.current) return;
+    isCapturingRef.current = true;
+    setIsCapturing(true);
 
-    const needsRotation = (landscapeAngle !== 0) && (canvas.height > canvas.width);
+    try {
+      const canvas = canvasRef.current;
+      const needsRotation = (landscapeAngle !== 0) && (canvas.height > canvas.width);
+      let targetCanvas = canvas;
 
-    if (needsRotation) {
-      const finalCanvas = document.createElement('canvas');
-      finalCanvas.width = canvas.height;
-      finalCanvas.height = canvas.width;
-      const ctx = finalCanvas.getContext('2d');
+      if (needsRotation) {
+        const finalCanvas = document.createElement('canvas');
+        finalCanvas.width = canvas.height;
+        finalCanvas.height = canvas.width;
+        const ctx = finalCanvas.getContext('2d');
+        if (!ctx) {
+          showToast("Error al rotar la anotación. [ERR-CAM-CTX-02]");
+          return;
+        }
+        ctx.translate(finalCanvas.width / 2, finalCanvas.height / 2);
+        ctx.rotate(-landscapeAngle * Math.PI / 180);
+        ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+        targetCanvas = finalCanvas;
+      }
 
-      ctx.translate(finalCanvas.width / 2, finalCanvas.height / 2);
-      ctx.rotate(-landscapeAngle * Math.PI / 180);
-      ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
-
-      finalCanvas.toBlob((blob) => {
-        if (!blob) return;
-        onCapture(new File([blob], "photo_capture_annotated.jpg", { type: "image/jpeg" }));
-        setPreviewImage(null);
-        onClose();
-      }, 'image/jpeg', 0.95);
-    } else {
-      canvas.toBlob((blob) => {
-        if (!blob) return;
-        onCapture(new File([blob], "photo_capture_annotated.jpg", { type: "image/jpeg" }));
-        setPreviewImage(null);
-        onClose();
-      }, 'image/jpeg', 0.95);
+      const file = await canvasToJpegFile(targetCanvas, "photo_capture_annotated.jpg", 0.9);
+      if (!isOpenRef.current) return;
+      onCapture(file);
+      setPreviewImage(null);
+      onClose();
+    } catch (err) {
+      console.error("[ERR-CAM-BLOB-02] Error al confirmar foto anotada:", err);
+      showToast("Error al guardar la fotografía marcada. [ERR-CAM-BLOB-02]");
+    } finally {
+      isCapturingRef.current = false;
+      setIsCapturing(false);
     }
   };
 
   const retryPhoto = () => {
     setPreviewImage(null);
     setHasDrawing(false);
-    startCamera(false);
+    startCamera();
   };
   // -------------------------
 
   if (!isOpen) return null;
 
   const modalContent = cameraError ? (
-    <div className="fixed inset-0 w-full h-[100dvh] bg-slate-950 z-[99999] flex flex-col justify-center items-center p-6 text-white text-center">
+    <div className="fixed inset-0 w-full h-full bg-slate-950 z-[99999] flex flex-col justify-center items-center p-6 text-white text-center">
       <div className="bg-slate-900 border border-slate-800 p-6 rounded-lg max-w-sm w-full flex flex-col items-center gap-4 shadow-lg">
         <div className="w-12 h-12 rounded-md bg-red-950/60 border border-red-800 flex items-center justify-center text-red-400">
           <AlertCircle className="w-6 h-6" />
@@ -644,14 +860,16 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
         <p className="text-slate-300 text-xs leading-relaxed">{cameraError.message}</p>
         <div className="flex flex-col w-full gap-2 pt-2">
           <button
-            onClick={() => startCamera(true)}
-            className="w-full bg-blue-700 hover:bg-blue-600 text-white font-semibold py-2.5 rounded-md flex items-center justify-center gap-2 text-sm transition-colors"
+            type="button"
+            onClick={() => startCamera()}
+            className="w-full bg-blue-700 hover:bg-blue-600 active:bg-blue-800 text-white font-semibold py-2.5 rounded-md flex items-center justify-center gap-2 text-sm transition-colors cursor-pointer touch-manipulation"
           >
             <RefreshCw className="w-4 h-4" /> Reintentar
           </button>
           <button
+            type="button"
             onClick={onClose}
-            className="w-full bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold py-2.5 rounded-md text-sm border border-slate-700 transition-colors"
+            className="w-full bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold py-2.5 rounded-md text-sm border border-slate-700 transition-colors cursor-pointer touch-manipulation"
           >
             Cerrar
           </button>
@@ -659,17 +877,17 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
       </div>
     </div>
   ) : previewImage ? (
-    <div className="fixed inset-0 w-full h-[100dvh] bg-slate-950 z-[99999] flex flex-col">
-      <div className="bg-slate-900 text-white px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] flex justify-between items-center z-10 border-b border-slate-800">
+    <div className="fixed inset-0 w-full h-full bg-slate-950 z-[99999] flex flex-col">
+      <div className="bg-slate-900 text-white px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] flex justify-between items-center z-10 border-b border-slate-800 shrink-0">
         <h3 className="font-semibold text-xs uppercase tracking-wider flex items-center gap-2 truncate max-w-[50%]">
           <Edit3 className="w-4 h-4 text-red-400 shrink-0" /> Marcar Daños
         </h3>
-        <button onClick={onClose} className="bg-slate-800 p-2 rounded-md text-slate-200 hover:bg-slate-700 border border-slate-700 transition-colors">
+        <button type="button" onClick={onClose} aria-label="Cerrar cámara" className="bg-slate-800 p-2 rounded-md text-slate-200 hover:bg-slate-700 border border-slate-700 transition-colors cursor-pointer">
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="flex-1 relative bg-slate-950 flex items-center justify-center overflow-hidden touch-none">
+      <div className="flex-1 min-h-0 relative bg-slate-950 flex items-center justify-center overflow-hidden touch-none">
         <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-slate-900 px-3 py-1.5 rounded-md text-slate-200 text-xs font-medium pointer-events-none z-20 border border-slate-700">
           Dibuja con tu dedo para marcar zonas
         </div>
@@ -688,18 +906,22 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
         />
       </div>
 
-      <div className="bg-slate-900 pt-4 px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex flex-col gap-3 z-10 border-t border-slate-800">
+      <div className="bg-slate-900 pt-4 px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex flex-col gap-3 z-10 border-t border-slate-800 shrink-0">
         <div className="flex gap-2.5">
           <button
+            type="button"
             onClick={retryPhoto}
-            className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-100 py-2.5 rounded-md font-semibold text-xs flex justify-center items-center gap-2 border border-slate-700 transition-colors"
+            disabled={isCapturing}
+            className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-100 py-2.5 rounded-md font-semibold text-xs flex justify-center items-center gap-2 border border-slate-700 transition-colors cursor-pointer touch-manipulation"
           >
             <RefreshCw className="w-4 h-4" /> Reintentar
           </button>
           {hasDrawing && (
             <button
+              type="button"
               onClick={clearAnnotation}
-              className="flex-1 bg-red-950/60 hover:bg-red-900/60 text-red-300 py-2.5 rounded-md font-semibold text-xs flex justify-center items-center gap-2 border border-red-800 transition-colors"
+              disabled={isCapturing}
+              className="flex-1 bg-red-950/60 hover:bg-red-900/60 text-red-300 py-2.5 rounded-md font-semibold text-xs flex justify-center items-center gap-2 border border-red-800 transition-colors cursor-pointer touch-manipulation"
             >
               <X className="w-4 h-4" /> Borrar Trazo
             </button>
@@ -707,38 +929,52 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
         </div>
 
         <button
+          type="button"
           onClick={confirmAnnotation}
-          className="w-full bg-blue-700 hover:bg-blue-600 text-white py-3 rounded-md font-semibold text-sm flex justify-center items-center gap-2 transition-colors"
+          disabled={isCapturing}
+          className="w-full min-h-[48px] bg-blue-700 hover:bg-blue-600 active:scale-[0.98] active:bg-blue-800 text-white py-3 rounded-md font-semibold text-sm flex justify-center items-center gap-2 transition-all cursor-pointer touch-manipulation select-none"
         >
-          <CheckCircle className="w-5 h-5" /> Confirmar y Guardar
+          {isCapturing ? (
+            <><Loader2 className="w-5 h-5 animate-spin" /> Guardando...</>
+          ) : (
+            <><CheckCircle className="w-5 h-5" /> Confirmar y Guardar</>
+          )}
         </button>
       </div>
     </div>
   ) : (
-    <div className="fixed inset-0 w-full h-[100dvh] bg-slate-950 z-[99999] flex flex-col">
-      <div className="bg-slate-900 text-white px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] flex justify-between items-center z-10 border-b border-slate-800">
+    <div className="fixed inset-0 w-full h-full bg-slate-950 z-[99999] flex flex-col">
+      <div className="bg-slate-900 text-white px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] flex justify-between items-center z-10 border-b border-slate-800 shrink-0">
         <h3 className="font-semibold text-xs uppercase tracking-wider flex items-center gap-2 truncate max-w-[55%]">
           <Camera className="w-4 h-4 text-blue-400 shrink-0" /> {title}
         </h3>
         <div className="flex items-center gap-2">
-          <button onClick={toggleOrientation} className="bg-slate-800 p-2 rounded-md text-slate-200 hover:bg-slate-700 border border-slate-700 transition-colors">
+          <button type="button" onClick={toggleOrientation} aria-label="Rotar orientación de captura" className="bg-slate-800 p-2 rounded-md text-slate-200 hover:bg-slate-700 border border-slate-700 transition-colors cursor-pointer">
             <RefreshCw className="w-4 h-4" />
           </button>
-          <button onClick={onClose} className="bg-slate-800 p-2 rounded-md text-slate-200 hover:bg-slate-700 border border-slate-700 transition-colors">
+          <button type="button" onClick={onClose} aria-label="Cerrar cámara" className="bg-slate-800 p-2 rounded-md text-slate-200 hover:bg-slate-700 border border-slate-700 transition-colors cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 relative bg-black flex items-center justify-center overflow-hidden">
+      <div className="flex-1 min-h-0 relative bg-black flex items-center justify-center overflow-hidden">
         <video
           ref={videoRef}
           muted
           playsInline
           autoPlay
+          onLoadedMetadata={syncVideoReadiness}
+          onCanPlay={syncVideoReadiness}
+          onPlaying={syncVideoReadiness}
+          onEmptied={() => setIsCameraReady(false)}
           className="w-full h-full object-cover transition-transform duration-150"
           style={platformConfig.camera.getVideoTransformStyle(digitalZoom)}
         />
+
+        {isCapturing && (
+          <div className="absolute inset-0 bg-white/25 pointer-events-none z-30" />
+        )}
 
         {/* Notificación Toast Nativa */}
         {toastMessage && (
@@ -748,14 +984,14 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
           </div>
         )}
 
-        <div className="absolute top-5 left-1/2 -translate-x-1/2 bg-slate-900/95 px-4 py-2 rounded-md text-white text-center font-medium text-xs shadow-md border border-slate-700 z-40 w-[85%] max-w-xs flex items-center justify-center gap-2">
+        <div className="absolute top-5 left-1/2 -translate-x-1/2 bg-slate-900/95 px-4 py-2 rounded-md text-white text-center font-medium text-xs shadow-md border border-slate-700 z-40 w-[85%] max-w-xs flex items-center justify-center gap-2 pointer-events-none">
           <Camera className="w-3.5 h-3.5 text-blue-400 shrink-0" />
           <span>Fotografiar:</span> <span className="text-blue-400 font-semibold truncate">{title}</span>
         </div>
 
         {landscapeAngle !== 0 && (
           <div
-            className="absolute top-1/2 left-1/2 bg-emerald-700 text-white px-4 py-2 rounded-md font-semibold text-xs uppercase tracking-wider flex items-center gap-2 z-50 border border-emerald-500 shadow-md transition-transform duration-150"
+            className="absolute top-1/2 left-1/2 bg-emerald-700 text-white px-4 py-2 rounded-md font-semibold text-xs uppercase tracking-wider flex items-center gap-2 z-50 border border-emerald-500 shadow-md transition-transform duration-150 pointer-events-none"
             style={{
               transform: `translate(-50%, -50%) rotate(${landscapeAngle}deg)`,
               transformOrigin: 'center center'
@@ -768,45 +1004,57 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
         {/* Controles de Lente / Zoom Inteligente */}
         <div className="absolute bottom-5 left-1/2 transform -translate-x-1/2 flex gap-1 bg-slate-900/95 p-1 rounded-md border border-slate-700 z-20 shadow-md">
           <button
+            type="button"
             onClick={() => setZoomLevel(0.5)}
-            disabled={isSwitchingLens}
-            className={`w-10 h-9 rounded font-mono text-xs font-semibold transition-colors ${activeZoomLabel === 0.5 ? 'bg-blue-700 text-white' : 'text-slate-300 hover:text-white'}`}
+            disabled={isSwitchingLens || isCapturing}
+            className={`w-10 h-9 rounded font-mono text-xs font-semibold transition-colors cursor-pointer touch-manipulation ${activeZoomLabel === 0.5 ? 'bg-blue-700 text-white' : 'text-slate-300 hover:text-white'}`}
           >
             0.5x
           </button>
           <button
+            type="button"
             onClick={() => setZoomLevel(1)}
-            disabled={isSwitchingLens}
-            className={`w-10 h-9 rounded font-mono text-xs font-semibold transition-colors ${activeZoomLabel === 1 ? 'bg-blue-700 text-white' : 'text-slate-300 hover:text-white'}`}
+            disabled={isSwitchingLens || isCapturing}
+            className={`w-10 h-9 rounded font-mono text-xs font-semibold transition-colors cursor-pointer touch-manipulation ${activeZoomLabel === 1 ? 'bg-blue-700 text-white' : 'text-slate-300 hover:text-white'}`}
           >
             1x
           </button>
           <button
             type="button"
             onClick={() => setZoomLevel(3)}
-            disabled={isSwitchingLens}
-            className={`w-10 h-9 rounded font-mono text-xs font-semibold transition-colors ${activeZoomLabel === 3 ? 'bg-blue-700 text-white' : 'text-slate-300 hover:text-white'}`}
+            disabled={isSwitchingLens || isCapturing}
+            className={`w-10 h-9 rounded font-mono text-xs font-semibold transition-colors cursor-pointer touch-manipulation ${activeZoomLabel === 3 ? 'bg-blue-700 text-white' : 'text-slate-300 hover:text-white'}`}
           >
             3x
           </button>
         </div>
       </div>
 
-      <div className="bg-slate-900 pt-4 px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex flex-col gap-3 z-10 border-t border-slate-800">
+      <div className="bg-slate-900 pt-4 px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex flex-col gap-3 z-10 border-t border-slate-800 shrink-0">
         <button
+          type="button"
           onClick={takeInAppPhoto}
-          className="w-full bg-blue-700 hover:bg-blue-600 text-white py-3.5 rounded-md font-semibold text-sm flex justify-center items-center gap-2.5 transition-colors"
+          disabled={isCapturing || isSwitchingLens}
+          className="w-full min-h-[52px] bg-blue-700 hover:bg-blue-600 active:scale-[0.98] active:bg-blue-800 text-white py-3.5 rounded-md font-semibold text-sm flex justify-center items-center gap-2.5 transition-all cursor-pointer touch-manipulation select-none"
         >
-          <Camera className="w-5 h-5" />
-          TOMAR FOTO AHORA
+          {isCapturing ? (
+            <><Loader2 className="w-5 h-5 animate-spin" /> Capturando...</>
+          ) : isSwitchingLens ? (
+            <><Loader2 className="w-5 h-5 animate-spin" /> Cambiando lente...</>
+          ) : !isCameraReady ? (
+            <><Loader2 className="w-5 h-5 animate-spin" /> Iniciando cámara...</>
+          ) : (
+            <><Camera className="w-5 h-5" /> TOMAR FOTO AHORA</>
+          )}
         </button>
-        <label className="w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-3 rounded-md font-medium text-xs flex justify-center items-center gap-2 cursor-pointer transition-colors border border-slate-700">
+        <label className="w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-3 rounded-md font-medium text-xs flex justify-center items-center gap-2 cursor-pointer transition-colors border border-slate-700 touch-manipulation select-none">
           <input
             type="file"
             accept="image/*"
             className="hidden"
             onChange={(e) => {
-              const f = e.target.files[0];
+              const f = e.target.files?.[0];
+              e.target.value = '';
               if (f) {
                 if (enableAnnotation) {
                   const reader = new FileReader();
