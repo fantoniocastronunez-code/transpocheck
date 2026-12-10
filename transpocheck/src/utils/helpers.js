@@ -265,19 +265,21 @@ export const getExtraWappTxt = (j) => {
     t += `\nCARGA DE COMBUSTIBLE: ${fuelCost ? new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(fuelCost) : 'Sí'}`;
   }
 
-  if (j.tripType === 'revision' && j.checklist) {
-    const rev = Number(j.checklist?.prtCostRevision || 0);
-    const insp = Number(j.checklist?.prtCostInspeccion || 0);
-    const frenos = Number(j.checklist?.prtCostFrenos || 0);
-    const gases = Number(j.checklist?.prtCostGases || 0);
+  if (j.tripType === 'revision') {
+    const planPrices = j.rtData?.procedurePrices || {};
+    const rev = Number(j.checklist?.prtCostRevision || 0) || (j.rtData?.revision ? Number(planPrices.revision || 0) : 0);
+    const insp = Number(j.checklist?.prtCostInspeccion || 0) || (j.rtData?.inspeccion ? Number(planPrices.inspeccion || 0) : 0);
+    const frenos = Number(j.checklist?.prtCostFrenos || 0) || (j.rtData?.frenos ? Number(planPrices.frenos || 0) : 0);
+    const gases = Number(j.checklist?.prtCostGases || 0) || (j.rtData?.gases ? Number(planPrices.gases || 0) : 0);
     const prtTotal = rev + insp + frenos + gases;
+    const fmtClp = (val) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(val);
 
     if (prtTotal > 0) {
-      t += `\nVALOR PRT TOTAL: ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(prtTotal)}`;
-      if (rev > 0) t += `\nRevisión: ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(rev)}`;
-      if (insp > 0) t += `\nInspección: ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(insp)}`;
-      if (frenos > 0) t += `\nFrenos: ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(frenos)}`;
-      if (gases > 0) t += `\nGases: ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(gases)}`;
+      t += `\nVALOR PRT TOTAL: ${fmtClp(prtTotal)}`;
+      if (rev > 0) t += `\nRevisión: ${fmtClp(rev)}`;
+      if (gases > 0) t += `\nGases: ${fmtClp(gases)}`;
+      if (insp > 0) t += `\nInspección Ocular: ${fmtClp(insp)}`;
+      if (frenos > 0) t += `\nCertificados de Frenos: ${fmtClp(frenos)}`;
     }
   }
 
@@ -336,8 +338,11 @@ export const isIOSDevice = () => detectPlatform() === 'ios';
 export const normalizeClipboardText = (rawText) => {
   return String(rawText || '')
     .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(/\u00A0/g, ' ');
+    .replace(/[\r\u2028\u2029]/g, '\n')
+    .replace(/\u00A0/g, ' ')
+    .split('\n')
+    .map(line => line.replace(/[ \t]+$/g, ''))
+    .join('\n');
 };
 
 /** Fallback síncrono de copiado compatible con iOS Safari y WebViews. */
@@ -345,33 +350,43 @@ export const legacyCopyText = (cleanText) => {
   const previousFocus = document.activeElement;
   const textArea = document.createElement('textarea');
   textArea.value = cleanText;
-  textArea.setAttribute('aria-hidden', 'true');
-  textArea.tabIndex = -1;
-  textArea.inputMode = 'none';
   textArea.readOnly = false;
   textArea.style.position = 'fixed';
   textArea.style.top = '0';
-  textArea.style.left = '0';
-  textArea.style.width = '2em';
-  textArea.style.height = '2em';
+  textArea.style.left = '-9999px';
+  textArea.style.width = '100vw';
+  textArea.style.height = '200px';
   textArea.style.padding = '0';
+  textArea.style.margin = '0';
   textArea.style.border = 'none';
   textArea.style.outline = 'none';
   textArea.style.boxShadow = 'none';
   textArea.style.background = 'transparent';
-  textArea.style.opacity = '0';
   textArea.style.fontSize = '16px';
-  textArea.style.whiteSpace = 'pre-wrap';
+  textArea.style.whiteSpace = 'pre';
 
   document.body.appendChild(textArea);
   try {
     textArea.focus({ preventScroll: true });
-    textArea.select();
-    textArea.setSelectionRange(0, cleanText.length);
+    if (isIOSDevice()) {
+      textArea.contentEditable = 'true';
+      const range = document.createRange();
+      range.selectNodeContents(textArea);
+      const selection = window.getSelection();
+      if (selection) {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      textArea.setSelectionRange(0, cleanText.length);
+    } else {
+      textArea.select();
+      textArea.setSelectionRange(0, cleanText.length);
+    }
     return document.execCommand('copy');
   } catch {
     return false;
   } finally {
+    try { window.getSelection()?.removeAllRanges(); } catch { /* ignore */ }
     textArea.remove();
     if (previousFocus && typeof previousFocus.focus === 'function') {
       try { previousFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
@@ -384,16 +399,33 @@ export const copyTextToClipboard = async (rawText) => {
   const cleanText = normalizeClipboardText(rawText);
   if (!cleanText) return false;
 
-  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function' && window.isSecureContext) {
-    try {
-      await navigator.clipboard.writeText(cleanText);
-      return true;
-    } catch {
-      // Fallback síncrono si la API async falla o fue bloqueada en WebView/iOS
+  const isIOS = isIOSDevice();
+  // En iOS, ejecutar el fallback síncrono primero mientras el gesto de usuario está activo
+  // garantiza que nunca se pierda el copiado si la API async falla en PWA/WebView.
+  const syncCopyOk = isIOS ? legacyCopyText(cleanText) : false;
+
+  if (navigator.clipboard && window.isSecureContext) {
+    if (isIOS && typeof navigator.clipboard.write === 'function' && typeof ClipboardItem !== 'undefined') {
+      try {
+        const textBlob = new Blob([cleanText], { type: 'text/plain;charset=utf-8' });
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': textBlob })]);
+        return true;
+      } catch {
+        // Continuar a writeText o al resultado síncrono
+      }
+    }
+
+    if (typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(cleanText);
+        return true;
+      } catch {
+        if (isIOS) return syncCopyOk;
+      }
     }
   }
 
-  return legacyCopyText(cleanText);
+  return isIOS ? syncCopyOk : legacyCopyText(cleanText);
 };
 
 export const calculateDriverChecklistScore = (jobs, driverEmail, drivers = []) => {

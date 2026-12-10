@@ -979,7 +979,10 @@ export default function TripExpensesView({
                 readOnly
                 rows={5}
                 value={shareModal.textToShare}
-                onFocus={(e) => e.target.select()}
+                onFocus={(e) => {
+                  e.target.select();
+                  try { e.target.setSelectionRange(0, e.target.value.length); } catch { /* ignore */ }
+                }}
                 className="w-full bg-transparent text-xs font-mono text-slate-700 dark:text-slate-200 resize-none outline-none leading-snug whitespace-pre-wrap"
               />
             </div>

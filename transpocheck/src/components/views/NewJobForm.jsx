@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { updateDoc, doc, addDoc, collection, getDocs, query, where } from 'firebase/firestore';
+import { updateDoc, doc, addDoc, collection, getDocs, query, where, increment } from 'firebase/firestore';
 import { X, User, CheckCircle, Plus, AlertCircle, FileText, Loader2, Camera, Star } from 'lucide-react';
 import CustomClientSelector from '../ui/CustomClientSelector';
-import { safeStorageSetJson, getAssignableDrivers } from '../../utils/helpers';
+import { safeStorageSetJson, getAssignableDrivers, formatMoney } from '../../utils/helpers';
 import Tesseract from 'tesseract.js';
 import * as pdfjsLib from 'pdfjs-dist';
 import InAppCamera from '../ui/InAppCamera';
@@ -13,7 +13,7 @@ import DeletableSelect from '../ui/DeletableSelect';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
-export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, vehicles, vehicleModels = [], drivers, db, showAlert, onSuccess, pushSyncTask, myDriver, user }) {
+export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, vehicles, vehicleModels = [], drivers, jobs = [], db, showAlert, onSuccess, pushSyncTask, myDriver, user }) {
   const [isOcrProcessing, setIsOcrProcessing] = useState(false);
   const [currentStep, setCurrentStep] = useState(1);
   
@@ -106,6 +106,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
   const [revA_inspeccion, setRevA_inspeccion] = useState(jobToEdit?.rtData?.inspeccion ?? (draft?.revA_inspeccion || false));
   const [revA_frenos, setRevA_frenos] = useState(jobToEdit?.rtData?.frenos ?? (draft?.revA_frenos || false));
   const [revB_tipo, setRevB_tipo] = useState(jobToEdit?.rtData?.tipoB || (draft?.revB_tipo || 'completa'));
+  const [revB_frenos, setRevB_frenos] = useState(jobToEdit?.rtData?.type === 'B' ? Boolean(jobToEdit?.rtData?.frenos) : (draft?.revB_frenos || false));
   const [revB_motivo, setRevB_motivo] = useState(jobToEdit?.rtData?.motivoInspeccion || (draft?.revB_motivo || ''));
   const [selectedDriversUI, setSelectedDriversUI] = useState(() => jobToEdit?.assignedEmails ? getAssignableDrivers(drivers).filter(d => jobToEdit.assignedEmails.includes(d.email)).map(d => d.id) : (draft?.selectedDriversUI || []));
   const [spotDriverEmail, setSpotDriverEmail] = useState(jobToEdit?.spotDriverEmail || (draft?.spotDriverEmail || '')); // NUEVO: Correo conductor externo
@@ -123,12 +124,12 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
       const currentDraft = {
         selectedClient, manualClient, isPintura, qtyPintura, isGrabado, qtyGrabado, associatedJobId,
         brand, model, plate, vin, multiVehicles, tripType, vehicleType, isUrgent, isChassisCab,
-        revType, revModalidad, revA_gases, revA_revision, revA_inspeccion, revA_frenos, revB_tipo, revB_motivo,
+        revType, revModalidad, revA_gases, revA_revision, revA_inspeccion, revA_frenos, revB_tipo, revB_frenos, revB_motivo,
         selectedDriversUI, spotDriverEmail, operationMode, description, waypoints
       };
       safeStorageSetJson('app_newJobDraft', currentDraft);
     }
-  }, [selectedClient, manualClient, isPintura, qtyPintura, isGrabado, qtyGrabado, associatedJobId, brand, model, plate, vin, multiVehicles, tripType, vehicleType, isUrgent, revType, revModalidad, revA_gases, revA_revision, revA_inspeccion, revA_frenos, revB_tipo, revB_motivo, selectedDriversUI, spotDriverEmail, operationMode, description, waypoints, jobToEdit]);
+  }, [selectedClient, manualClient, isPintura, qtyPintura, isGrabado, qtyGrabado, associatedJobId, brand, model, plate, vin, multiVehicles, tripType, vehicleType, isUrgent, revType, revModalidad, revA_gases, revA_revision, revA_inspeccion, revA_frenos, revB_tipo, revB_frenos, revB_motivo, selectedDriversUI, spotDriverEmail, operationMode, description, waypoints, jobToEdit]);
 
   // --- NUEVO: Memoria Muscular Profunda para Tipo de Vehículo ---
   useEffect(() => {
@@ -408,15 +409,31 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
 
     const finalClient = selectedClient === 'OTRO' ? manualClient : selectedClient;
     
+    const selectedPrtObj = prtList.find(p => (p.name || '').trim().toLowerCase() === (prtSelected || '').trim().toLowerCase())
+      || prtList.find(p => p.name === formData.get('prtSelect'));
+    const selectedPrtPrices = selectedPrtObj?.procedurePrices || {};
+    const isRevGases = revType === 'A' ? revA_gases : (revB_tipo === 'gases');
+    const isRevRevision = revType === 'A' ? revA_revision : (revB_tipo === 'completa');
+    const isRevInspeccion = revType === 'A' ? revA_inspeccion : (revB_tipo === 'inspeccion');
+    const isRevFrenos = revType === 'A' ? revA_frenos : revB_frenos;
+
     const rtData = (operationMode === 'traslado' && tripType === 'revision') ? {
       type: revType,
       modalidad: revModalidad, // NUEVO
-      gases: revType === 'A' ? revA_gases : (revB_tipo === 'gases'),
-      revision: revType === 'A' ? revA_revision : (revB_tipo === 'completa'),
-      inspeccion: revType === 'A' ? revA_inspeccion : (revB_tipo === 'inspeccion'),
-      frenos: revType === 'A' ? revA_frenos : false,
+      gases: isRevGases,
+      revision: isRevRevision,
+      inspeccion: isRevInspeccion,
+      frenos: isRevFrenos,
       tipoB: revType === 'B' ? revB_tipo : null,
-      motivoInspeccion: revType === 'B' && revB_tipo === 'inspeccion' ? revB_motivo : null
+      motivoInspeccion: revType === 'B' && revB_tipo === 'inspeccion' ? revB_motivo : null,
+      prtId: selectedPrtObj?.id || null,
+      prtName: selectedPrtObj?.name || formData.get('prtSelect') || prtSelected || '',
+      procedurePrices: {
+        revision: isRevRevision ? (Number(selectedPrtPrices.revision) || 0) : 0,
+        gases: isRevGases ? (Number(selectedPrtPrices.gases) || 0) : 0,
+        inspeccion: isRevInspeccion ? (Number(selectedPrtPrices.inspeccion) || 0) : 0,
+        frenos: isRevFrenos ? (Number(selectedPrtPrices.frenos) || 0) : 0
+      }
     } : null;
 
     const finalTripType = operationMode === 'servicio' ? 'simple' : tripType;
@@ -481,31 +498,70 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
        jobData.description = finalDesc || 'Servicio en Terreno';
     }
 
-    // NUEVO: BUSCAR ORIGEN EN EL DIRECTORIO
+    // NUEVO: BUSCAR ORIGEN EN EL DIRECTORIO Y ACTUALIZAR FRECUENCIA DE USO
     const originValue = jobData.origin?.trim().toLowerCase();
     if (originValue) {
-       const matchedOrigin = directoryList.find(d => d.placeName.trim().toLowerCase() === originValue);
+       const matchedOrigin = directoryList.find(d => (d.placeName || '').trim().toLowerCase() === originValue);
        if (matchedOrigin) {
           jobData.originContactName = matchedOrigin.contactName || '';
           jobData.originContactPhone = matchedOrigin.contactPhone || '';
           jobData.originAddress = matchedOrigin.address || '';
           jobData.originCommune = matchedOrigin.commune || '';
+          if (matchedOrigin.id && !jobToEdit) {
+             updateDoc(doc(db, 'directory', matchedOrigin.id), {
+                usageCount: increment(1),
+                originUsageCount: increment(1),
+                lastUsedAt: Date.now()
+             }).catch(() => {});
+          }
        } else {
-          try { addDoc(collection(db, 'directory'), { placeName: jobData.origin.trim().toUpperCase(), contactName: jobData.origin.trim().toUpperCase(), isAutoSaved: true }); } catch(e){}
+          try {
+             addDoc(collection(db, 'directory'), {
+                placeName: jobData.origin.trim().toUpperCase(),
+                contactName: jobData.origin.trim().toUpperCase(),
+                isAutoSaved: true,
+                usageCount: 1,
+                originUsageCount: 1,
+                destUsageCount: 0,
+                lastUsedAt: Date.now()
+             });
+          } catch(e){}
        }
     }
 
-    // NUEVO: BUSCAR DESTINO EN EL DIRECTORIO
-    const destinationValue = jobData.destination?.trim().toLowerCase();
-    if (destinationValue && !destinationValue.includes('->') && !destinationValue.includes('-')) {
-       const matchedDest = directoryList.find(d => d.placeName.trim().toLowerCase() === destinationValue);
+    // NUEVO: BUSCAR DESTINO EN EL DIRECTORIO Y ACTUALIZAR FRECUENCIA DE USO
+    const rawDestPlace = finalTripType === 'revision'
+       ? (formData.get('destFinal') || '').trim()
+       : (jobData.destination || '').trim();
+    const destinationValue = rawDestPlace.toLowerCase();
+    if (destinationValue && !destinationValue.includes('->') && !(finalTripType !== 'revision' && destinationValue.includes('-'))) {
+       const matchedDest = directoryList.find(d => (d.placeName || '').trim().toLowerCase() === destinationValue);
        if (matchedDest) {
-          jobData.destContactName = matchedDest.contactName || '';
-          jobData.destContactPhone = matchedDest.contactPhone || '';
-          jobData.destAddress = matchedDest.address || '';
-          jobData.destCommune = matchedDest.commune || '';
+          if (finalTripType !== 'revision') {
+             jobData.destContactName = matchedDest.contactName || '';
+             jobData.destContactPhone = matchedDest.contactPhone || '';
+             jobData.destAddress = matchedDest.address || '';
+             jobData.destCommune = matchedDest.commune || '';
+          }
+          if (matchedDest.id && !jobToEdit) {
+             updateDoc(doc(db, 'directory', matchedDest.id), {
+                usageCount: increment(1),
+                destUsageCount: increment(1),
+                lastUsedAt: Date.now()
+             }).catch(() => {});
+          }
        } else {
-          try { addDoc(collection(db, 'directory'), { placeName: jobData.destination.trim().toUpperCase(), contactName: jobData.destination.trim().toUpperCase(), isAutoSaved: true }); } catch(e){}
+          try {
+             addDoc(collection(db, 'directory'), {
+                placeName: rawDestPlace.toUpperCase(),
+                contactName: rawDestPlace.toUpperCase(),
+                isAutoSaved: true,
+                usageCount: 1,
+                originUsageCount: 0,
+                destUsageCount: 1,
+                lastUsedAt: Date.now()
+             });
+          } catch(e){}
        }
     }
 
@@ -775,10 +831,106 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
     ...(vehicleModels || []).filter(vm => !brand || vm.brand?.toUpperCase().trim() === brand?.toUpperCase().trim()).map(vm => vm.model?.toUpperCase().trim())
   ].filter(Boolean))].sort();
 
-  const destinationOptions = [
-    ...directoryList.map(dir => dir.placeName),
-    ...(allClientsList || [])
-  ].filter(Boolean);
+  const { originOptions, destinationOptions } = useMemo(() => {
+    const originFreq = new Map();
+    const destFreq = new Map();
+    const dirByKey = new Map();
+
+    directoryList.forEach(dir => {
+      const name = (dir.placeName || '').trim();
+      if (!name) return;
+      const key = name.toUpperCase();
+      if (!dirByKey.has(key)) dirByKey.set(key, dir);
+    });
+
+    const seenJobIds = new Set();
+    const combinedJobs = [...(jobs || []), ...(activeJobsList || [])];
+    combinedJobs.forEach(j => {
+      if (!j) return;
+      if (j.id) {
+        if (seenJobIds.has(j.id)) return;
+        seenJobIds.add(j.id);
+      }
+
+      const orig = (j.origin || '').trim().toUpperCase();
+      if (orig) {
+        originFreq.set(orig, (originFreq.get(orig) || 0) + 1);
+      }
+
+      let destRaw = (j.destination || '').trim();
+      if (destRaw.includes('->')) {
+        const parts = destRaw.split('->').map(p => p.trim()).filter(Boolean);
+        destRaw = parts.length > 1 ? parts.slice(1).join(' -> ') : '';
+      } else if (j.tripType === 'revision') {
+        destRaw = '';
+      }
+      const dest = destRaw.trim().toUpperCase();
+      if (dest) {
+        destFreq.set(dest, (destFreq.get(dest) || 0) + 1);
+      }
+    });
+
+    const canonicalMap = new Map();
+    directoryList.forEach(dir => {
+      const name = (dir.placeName || '').trim();
+      if (!name) return;
+      const key = name.toUpperCase();
+      if (!canonicalMap.has(key)) canonicalMap.set(key, name);
+    });
+    (allClientsList || []).forEach(c => {
+      const name = (c || '').trim();
+      if (!name) return;
+      const key = name.toUpperCase();
+      if (!canonicalMap.has(key)) canonicalMap.set(key, name);
+    });
+
+    const entries = Array.from(canonicalMap.entries());
+
+    const sortByUsage = (specificFreq, dirSpecificField) =>
+      [...entries]
+        .sort(([keyA, labelA], [keyB, labelB]) => {
+          const dirA = dirByKey.get(keyA);
+          const dirB = dirByKey.get(keyB);
+          const specificA = (specificFreq.get(keyA) || 0) + (Number(dirA?.[dirSpecificField]) || 0);
+          const specificB = (specificFreq.get(keyB) || 0) + (Number(dirB?.[dirSpecificField]) || 0);
+          if (specificB !== specificA) return specificB - specificA;
+
+          const totalA = (originFreq.get(keyA) || 0) + (destFreq.get(keyA) || 0) + (Number(dirA?.usageCount) || 0);
+          const totalB = (originFreq.get(keyB) || 0) + (destFreq.get(keyB) || 0) + (Number(dirB?.usageCount) || 0);
+          if (totalB !== totalA) return totalB - totalA;
+
+          return labelA.localeCompare(labelB, 'es');
+        })
+        .map(([, label]) => label);
+
+    return {
+      originOptions: sortByUsage(originFreq, 'originUsageCount'),
+      destinationOptions: sortByUsage(destFreq, 'destUsageCount')
+    };
+  }, [directoryList, allClientsList, jobs, activeJobsList]);
+
+  const selectedPrtObj = useMemo(() => {
+    const target = (prtSelected || '').trim().toLowerCase();
+    if (!target) return null;
+    return prtList.find(p => (p.name || '').trim().toLowerCase() === target) || null;
+  }, [prtList, prtSelected]);
+
+  const selectedPrtPrices = selectedPrtObj?.procedurePrices || {};
+  const activeRtProcedureSummary = useMemo(() => {
+    const revActive = revType === 'A' ? revA_revision : revB_tipo === 'completa';
+    const gasesActive = revType === 'A' ? revA_gases : revB_tipo === 'gases';
+    const inspActive = revType === 'A' ? revA_inspeccion : revB_tipo === 'inspeccion';
+    const frenosActive = revType === 'A' ? revA_frenos : revB_frenos;
+
+    const items = [];
+    if (revActive) items.push({ label: 'Revisión', amount: Number(selectedPrtPrices.revision) || 0 });
+    if (gasesActive) items.push({ label: 'Gases', amount: Number(selectedPrtPrices.gases) || 0 });
+    if (inspActive) items.push({ label: 'Inspección Ocular', amount: Number(selectedPrtPrices.inspeccion) || 0 });
+    if (frenosActive) items.push({ label: 'Certificados de Frenos', amount: Number(selectedPrtPrices.frenos) || 0 });
+
+    const total = items.reduce((sum, item) => sum + item.amount, 0);
+    return { items, total };
+  }, [revType, revA_revision, revA_gases, revA_inspeccion, revA_frenos, revB_tipo, revB_frenos, selectedPrtPrices]);
 
   return (
     <div className="max-w-4xl mx-auto p-4 sm:p-8 rounded-xl mb-28">
@@ -831,7 +983,18 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
                      </div>
                      {tripType === 'revision' && (
                         <div className="mt-6 p-6 bg-white/50 dark:bg-[#0f172a]/50 rounded-xl border border-blue-500/20 animate-in fade-in slide-in-from-top-4">
-                           <h4 className="text-xs font-extrabold text-blue-500 uppercase tracking-widest mb-4">Detalles de la Revisión</h4>
+                           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                              <h4 className="text-xs font-extrabold text-blue-500 uppercase tracking-widest">Detalles de la Revisión</h4>
+                              {selectedPrtObj ? (
+                                 <span className="text-[11px] font-bold px-2.5 py-1 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                    Planta: {selectedPrtObj.name}
+                                 </span>
+                              ) : (
+                                 <span className="text-[11px] font-semibold text-slate-400">
+                                    Selecciona la Planta abajo para ver valores
+                                 </span>
+                              )}
+                           </div>
                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                               <select value={revType} onChange={e=>setRevType(e.target.value)} className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3 rounded-xl outline-none focus:border-blue-500 font-bold text-slate-700 dark:text-slate-200 transition-colors">
                                  <option value="A">Clase A</option>
@@ -843,23 +1006,53 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
                               </select>
                            </div>
                            {revType === 'A' && (
-                             <div className="grid grid-cols-2 gap-3 mt-4 text-sm font-bold text-slate-600 dark:text-slate-400 bg-white/40 dark:bg-slate-900/40 p-4 rounded-xl">
-                               <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={revA_gases} onChange={e=>setRevA_gases(e.target.checked)} className="w-5 h-5 text-blue-500 rounded accent-blue-500"/> Gases</label>
-                               <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={revA_revision} onChange={e=>setRevA_revision(e.target.checked)} className="w-5 h-5 text-blue-500 rounded accent-blue-500"/> Revisión</label>
-                               <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={revA_inspeccion} onChange={e=>setRevA_inspeccion(e.target.checked)} className="w-5 h-5 text-blue-500 rounded accent-blue-500"/> Insp. Visual</label>
-                               <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={revA_frenos} onChange={e=>setRevA_frenos(e.target.checked)} className="w-5 h-5 text-blue-500 rounded accent-blue-500"/> Cert. Frenos</label>
+                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4 text-sm font-bold text-slate-600 dark:text-slate-400 bg-white/40 dark:bg-slate-900/40 p-4 rounded-xl">
+                               <label className="flex items-center justify-between gap-2 cursor-pointer">
+                                  <span className="flex items-center gap-2"><input type="checkbox" checked={revA_gases} onChange={e=>setRevA_gases(e.target.checked)} className="w-5 h-5 text-blue-500 rounded accent-blue-500"/> Gases</span>
+                                  {Number(selectedPrtPrices.gases) > 0 && <span className="text-xs font-mono text-indigo-600 dark:text-indigo-400">{formatMoney(Number(selectedPrtPrices.gases))}</span>}
+                               </label>
+                               <label className="flex items-center justify-between gap-2 cursor-pointer">
+                                  <span className="flex items-center gap-2"><input type="checkbox" checked={revA_revision} onChange={e=>setRevA_revision(e.target.checked)} className="w-5 h-5 text-blue-500 rounded accent-blue-500"/> Revisión</span>
+                                  {Number(selectedPrtPrices.revision) > 0 && <span className="text-xs font-mono text-indigo-600 dark:text-indigo-400">{formatMoney(Number(selectedPrtPrices.revision))}</span>}
+                               </label>
+                               <label className="flex items-center justify-between gap-2 cursor-pointer">
+                                  <span className="flex items-center gap-2"><input type="checkbox" checked={revA_inspeccion} onChange={e=>setRevA_inspeccion(e.target.checked)} className="w-5 h-5 text-blue-500 rounded accent-blue-500"/> Insp. Ocular</span>
+                                  {Number(selectedPrtPrices.inspeccion) > 0 && <span className="text-xs font-mono text-indigo-600 dark:text-indigo-400">{formatMoney(Number(selectedPrtPrices.inspeccion))}</span>}
+                               </label>
+                               <label className="flex items-center justify-between gap-2 cursor-pointer">
+                                  <span className="flex items-center gap-2"><input type="checkbox" checked={revA_frenos} onChange={e=>setRevA_frenos(e.target.checked)} className="w-5 h-5 text-blue-500 rounded accent-blue-500"/> Cert. Frenos</span>
+                                  {Number(selectedPrtPrices.frenos) > 0 && <span className="text-xs font-mono text-indigo-600 dark:text-indigo-400">{formatMoney(Number(selectedPrtPrices.frenos))}</span>}
+                               </label>
                              </div>
                            )}
                            {revType === 'B' && (
-                              <div className="space-y-4 mt-4">
+                              <div className="space-y-3 mt-4">
                                 <select value={revB_tipo} onChange={e=>setRevB_tipo(e.target.value)} className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3 rounded-xl outline-none focus:border-blue-500 font-bold text-slate-700 dark:text-slate-200 transition-colors">
-                                  <option value="completa">Revisión Completa</option>
-                                  <option value="gases">Sólo Gases</option>
-                                  <option value="inspeccion">Inspección Visual</option>
+                                  <option value="completa">Revisión Completa{Number(selectedPrtPrices.revision) > 0 ? ` (${formatMoney(Number(selectedPrtPrices.revision))})` : ''}</option>
+                                  <option value="gases">Sólo Gases{Number(selectedPrtPrices.gases) > 0 ? ` (${formatMoney(Number(selectedPrtPrices.gases))})` : ''}</option>
+                                  <option value="inspeccion">Inspección Ocular{Number(selectedPrtPrices.inspeccion) > 0 ? ` (${formatMoney(Number(selectedPrtPrices.inspeccion))})` : ''}</option>
                                 </select>
+                                <label className="flex items-center justify-between gap-2 cursor-pointer text-sm font-bold text-slate-600 dark:text-slate-400 bg-white/40 dark:bg-slate-900/40 px-3.5 py-2.5 rounded-xl">
+                                  <span className="flex items-center gap-2"><input type="checkbox" checked={revB_frenos} onChange={e=>setRevB_frenos(e.target.checked)} className="w-5 h-5 text-blue-500 rounded accent-blue-500"/> Certificados de Frenos</span>
+                                  {Number(selectedPrtPrices.frenos) > 0 && <span className="text-xs font-mono text-indigo-600 dark:text-indigo-400">{formatMoney(Number(selectedPrtPrices.frenos))}</span>}
+                                </label>
                                 {revB_tipo === 'inspeccion' && (
-                                   <input type="text" placeholder="Motivo de la Inspección Visual" value={revB_motivo} onChange={e=>setRevB_motivo(e.target.value)} className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3 rounded-xl outline-none focus:border-blue-500 font-bold text-slate-700 dark:text-slate-200 transition-colors" />
+                                   <input type="text" placeholder="Motivo de la Inspección Ocular" value={revB_motivo} onChange={e=>setRevB_motivo(e.target.value)} className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3 rounded-xl outline-none focus:border-blue-500 font-bold text-slate-700 dark:text-slate-200 transition-colors" />
                                 )}
+                              </div>
+                           )}
+                           {activeRtProcedureSummary.total > 0 && (
+                              <div className="mt-4 p-3 rounded-lg bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                 <div className="flex flex-wrap gap-2 text-indigo-800 dark:text-indigo-200 font-semibold">
+                                    {activeRtProcedureSummary.items.map(it => (
+                                       <span key={it.label} className="bg-white/80 dark:bg-slate-900/80 px-2 py-0.5 rounded border border-indigo-200/70 dark:border-indigo-800/60 font-mono">
+                                          {it.label}: {formatMoney(it.amount)}
+                                       </span>
+                                    ))}
+                                 </div>
+                                 <span className="font-black font-mono text-indigo-700 dark:text-indigo-300">
+                                    Total RT: {formatMoney(activeRtProcedureSummary.total)}
+                                 </span>
                               </div>
                            )}
                         </div>
@@ -1080,7 +1273,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
                   <div className="space-y-4">
                      <div className="space-y-1 relative z-20">
                         <label className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider ml-1">Origen / Retiro</label>
-                        <AutocompleteInput name="origin" options={destinationOptions} onDeleteOption={handleDeleteDestinationOption} defaultValue={jobToEdit?.origin || ''} required placeholder="¿Desde dónde?" className="w-full bg-white/60 dark:bg-[#0f172a]/60 border border-slate-200 dark:border-slate-700 p-3.5 text-sm rounded-xl outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 font-bold text-slate-800 dark:text-slate-100 transition-all" />
+                        <AutocompleteInput name="origin" options={originOptions} onDeleteOption={handleDeleteDestinationOption} defaultValue={jobToEdit?.origin || ''} required placeholder="¿Desde dónde?" className="w-full bg-white/60 dark:bg-[#0f172a]/60 border border-slate-200 dark:border-slate-700 p-3.5 text-sm rounded-xl outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 font-bold text-slate-800 dark:text-slate-100 transition-all" />
                      </div>
                      
                      {operationMode === 'traslado' && tripType === 'revision' ? (
@@ -1098,6 +1291,11 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
                                 className="w-full bg-white/60 dark:bg-[#0f172a]/60 border border-blue-200 dark:border-blue-800/50 p-3.5 text-sm rounded-xl outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 font-bold text-slate-800 dark:text-slate-100 transition-all cursor-pointer"
                               />
                            </div>
+                           {selectedPrtObj && activeRtProcedureSummary.total > 0 && (
+                              <div className="text-[11px] font-mono text-indigo-700 dark:text-indigo-300 bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/50 rounded-lg px-3 py-2">
+                                 Trámites seleccionados: {activeRtProcedureSummary.items.filter(i => i.amount > 0).map(i => `${i.label} ${formatMoney(i.amount)}`).join(' · ')} — <strong>Total {formatMoney(activeRtProcedureSummary.total)}</strong>
+                              </div>
+                           )}
                            <div className="space-y-1">
                               <label className="text-[10px] font-extrabold text-blue-500 uppercase tracking-wider ml-1">Destino Final (Post-PRT)</label>
                               <AutocompleteInput name="destFinal" options={destinationOptions} onDeleteOption={handleDeleteDestinationOption} defaultValue={jobToEdit?.destination?.split('->')[1]?.trim() || ''} placeholder="Opcional" className="w-full bg-white/60 dark:bg-[#0f172a]/60 border border-slate-200 dark:border-slate-700 p-3.5 text-sm rounded-xl outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 font-bold text-slate-800 dark:text-slate-100 transition-all" />

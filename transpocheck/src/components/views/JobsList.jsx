@@ -1251,14 +1251,13 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
   const getDStr = j => j.scheduledDate ? formatDateDisplay(j.scheduledDate) : formatDateDisplay(new Date().toISOString().split('T')[0]);
 
   const handleCopyWhatsApp = async (job) => {
-    updateDoc(doc(db, 'transport_jobs', job.id), { sharedCount: (job.sharedCount || 0) + 1 }).catch(e => console.log(e));
-
     const dateStr = getDStr(job);
     const dateShort = dateStr.substring(0, 5);
     const jobPlate = getJobIdentifier(job);
     const text = generateWhatsAppText(job, dateShort, jobPlate);
 
     const success = await copyTextToClipboard(text);
+    updateDoc(doc(db, 'transport_jobs', job.id), { sharedCount: (job.sharedCount || 0) + 1 }).catch(e => console.log(e));
     if (success) {
       showAlert("✅ Formato copiado al portapapeles. Listo para pegar en WhatsApp.");
     } else {
@@ -3168,7 +3167,10 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
                 readOnly
                 rows={4}
                 value={pdfReadyToShare.textToShare}
-                onFocus={(e) => e.target.select()}
+                onFocus={(e) => {
+                  e.target.select();
+                  try { e.target.setSelectionRange(0, e.target.value.length); } catch { /* ignore */ }
+                }}
                 className="w-full bg-transparent text-xs font-mono text-slate-700 dark:text-slate-200 resize-none outline-none leading-snug whitespace-pre-wrap"
               />
             </div>

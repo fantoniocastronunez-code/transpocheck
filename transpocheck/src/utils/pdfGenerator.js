@@ -270,10 +270,15 @@ export const buildPDFDoc = async (job, isPublic = false, drivers = []) => {
         if (job.waitTimeMinutes && job.waitTimeMinutes > 20) { docPDF.setFontSize(8); docPDF.setFont("helvetica", "bold"); docPDF.setTextColor(220, 38, 38); const wtStr = docPDF.splitTextToSize(`TIEMPO DE ESPERA EN ORIGEN: ${job.waitTimeMinutes} minutos`, leftColWidth); docPDF.text(wtStr, 15, currentY); currentY += (wtStr.length * 4) + 2; } else if (job.checklist?.hasWaitTime) { docPDF.setFontSize(8); docPDF.setFont("helvetica", "bold"); docPDF.setTextColor(220, 38, 38);  const wtStr = docPDF.splitTextToSize(`TIEMPO DE ESPERA: ${cleanStr(job.checklist.waitTime || 'Sí')}`, leftColWidth);  docPDF.text(wtStr, 15, currentY); currentY += (wtStr.length * 4) + 2;  }
         
         if (job.tripType === 'revision' && !isPublic) {
-          const prtTotal = (Number(job.checklist?.prtCostRevision)||0) + (Number(job.checklist?.prtCostInspeccion)||0) + (Number(job.checklist?.prtCostFrenos)||0) + (Number(job.checklist?.prtCostGases)||0);
+          const planPrices = job.rtData?.procedurePrices || {};
+          const revCost = Number(job.checklist?.prtCostRevision || 0) || (job.rtData?.revision ? Number(planPrices.revision || 0) : 0);
+          const inspCost = Number(job.checklist?.prtCostInspeccion || 0) || (job.rtData?.inspeccion ? Number(planPrices.inspeccion || 0) : 0);
+          const frenosCost = Number(job.checklist?.prtCostFrenos || 0) || (job.rtData?.frenos ? Number(planPrices.frenos || 0) : 0);
+          const gasesCost = Number(job.checklist?.prtCostGases || 0) || (job.rtData?.gases ? Number(planPrices.gases || 0) : 0);
+          const prtTotal = revCost + inspCost + frenosCost + gasesCost;
           if (prtTotal > 0) {
             docPDF.setFontSize(8); docPDF.setFont("helvetica", "bold"); docPDF.setTextColor(37, 99, 235);
-            const prtStr = docPDF.splitTextToSize(`VALOR PRT TOTAL: $${prtTotal.toLocaleString('es-CL')} (Rev: $${(Number(job.checklist?.prtCostRevision)||0).toLocaleString('es-CL')} | Insp: $${(Number(job.checklist?.prtCostInspeccion)||0).toLocaleString('es-CL')} | Fre: $${(Number(job.checklist?.prtCostFrenos)||0).toLocaleString('es-CL')} | Gas: $${(Number(job.checklist?.prtCostGases)||0).toLocaleString('es-CL')})`, leftColWidth);
+            const prtStr = docPDF.splitTextToSize(`VALOR PRT TOTAL: $${prtTotal.toLocaleString('es-CL')} (Rev: $${revCost.toLocaleString('es-CL')} | Gas: $${gasesCost.toLocaleString('es-CL')} | Insp: $${inspCost.toLocaleString('es-CL')} | Fre: $${frenosCost.toLocaleString('es-CL')})`, leftColWidth);
             docPDF.text(prtStr, 15, currentY);
             currentY += (prtStr.length * 4) + 2;
           }

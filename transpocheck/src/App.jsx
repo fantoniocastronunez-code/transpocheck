@@ -116,7 +116,7 @@ function LogisticApp() {
   const signTrackId = rawSign ? rawSign.replace(/[^a-zA-Z0-9_-]/g, '') : null;
   const rawRelay = searchParams.get('relay');
   const relayJobId = rawRelay ? rawRelay.replace(/[^a-zA-Z0-9_-]/g, '') : null;
-  const APP_VERSION = "v1.3.40"; // IMPORTANT: Update this version string when making changes.
+  const APP_VERSION = "v1.3.41"; // IMPORTANT: Update this version string when making changes.
   const platformConfig = getPlatformConfig();
 
   // VARIABLES MÁGICAS: Atrapan lo que Android nos comparte desde CamScanner o Adobe Scan
@@ -932,7 +932,7 @@ function LogisticApp() {
                       </div>
                     )}
 
-                    {adminTab === 'newJob' && <div><NewJobForm key={editingJob ? editingJob.id : 'new'} jobToEdit={editingJob} onCancelEdit={() => { setEditingJob(null); setAdminTab('dashboard'); }} allClientsList={allClientsList} vehicles={vehicles} vehicleModels={vehicleModels} drivers={getAssignableDrivers(drivers)} db={db} showAlert={showAlert} onSuccess={() => setAdminTab('dashboard')} pushSyncTask={pushSyncTask} myDriver={myDriver} user={user} /></div>}
+                    {adminTab === 'newJob' && <div><NewJobForm key={editingJob ? editingJob.id : 'new'} jobToEdit={editingJob} onCancelEdit={() => { setEditingJob(null); setAdminTab('dashboard'); }} allClientsList={allClientsList} vehicles={vehicles} vehicleModels={vehicleModels} drivers={getAssignableDrivers(drivers)} jobs={jobs} db={db} showAlert={showAlert} onSuccess={() => setAdminTab('dashboard')} pushSyncTask={pushSyncTask} myDriver={myDriver} user={user} /></div>}
 
                     {adminTab === 'history' && <div><VehicleHistoryView db={db} showAlert={showAlert} /></div>}
 
