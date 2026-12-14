@@ -100,7 +100,6 @@ const VehicleHistoryView = lazyWithRetry(() => import('./components/views/Vehicl
 const StatsView = lazyWithRetry(() => import('./components/views/StatsView'));
 const DriverDashboardView = lazyWithRetry(() => import('./components/views/DriverDashboardView'));
 const ActivityView = lazyWithRetry(() => import('./components/views/ActivityView'));
-const ChecklistAnalyticsView = lazyWithRetry(() => import('./components/views/ChecklistAnalyticsView'));
 const QuotesView = lazyWithRetry(() => import('./components/views/QuotesView'));
 
 // EL NUEVO MOTOR (Hook)
@@ -116,7 +115,7 @@ function LogisticApp() {
   const signTrackId = rawSign ? rawSign.replace(/[^a-zA-Z0-9_-]/g, '') : null;
   const rawRelay = searchParams.get('relay');
   const relayJobId = rawRelay ? rawRelay.replace(/[^a-zA-Z0-9_-]/g, '') : null;
-  const APP_VERSION = "v1.3.41"; // IMPORTANT: Update this version string when making changes.
+  const APP_VERSION = "v1.3.42"; // IMPORTANT: Update this version string when making changes.
   const platformConfig = getPlatformConfig();
 
   // VARIABLES MÁGICAS: Atrapan lo que Android nos comparte desde CamScanner o Adobe Scan
@@ -141,7 +140,14 @@ function LogisticApp() {
     } catch (e) { return null; }
   });
   const [currentView, setCurrentView] = useState(() => { try { return localStorage.getItem('app_currentView') || 'main'; } catch (e) { return 'main'; } });
-  const [mainTab, setMainTab] = useState(() => { try { return localStorage.getItem('app_mainTab') || 'jobs'; } catch (e) { return 'jobs'; } });
+  const [mainTab, setMainTab] = useState(() => {
+    try {
+      const saved = localStorage.getItem('app_mainTab');
+      return saved && saved !== 'analytics' ? saved : 'jobs';
+    } catch (e) {
+      return 'jobs';
+    }
+  });
   const [activeRole, setActiveRole] = useState(() => { try { return localStorage.getItem('app_activeRole') || 'driver'; } catch (e) { return 'driver'; } });
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const [simulatedClient, setSimulatedClient] = useState(() => { try { return localStorage.getItem('app_simulatedClient') || ''; } catch (e) { return ''; } });
@@ -962,7 +968,6 @@ function LogisticApp() {
             {!isEasyMode && mainTab === 'expenses' && <ExpensesView role={activeRole} drivers={drivers} jobs={jobs} expenses={expenses} db={db} currentUserEmail={currentUserEmail} actualUserEmail={actualUserEmail} showAlert={showAlert} showConfirm={showConfirm} />}
             {!isEasyMode && mainTab === 'profile' && <DriverDashboardView myDriver={myDriver} jobs={jobs} expenses={expenses} drivers={drivers} currentUserEmail={currentUserEmail} db={db} />}
             {!isEasyMode && mainTab === 'quotes' && <QuotesView db={db} customClients={customClients} vehicles={vehicles} directoryList={directoryList} showAlert={showAlert} showConfirm={showConfirm} drivers={drivers} currentUserEmail={currentUserEmail} isSuperAdmin={isSuperAdmin} isAdmin={isRealAdmin || activeRole === 'admin'} />}
-            {!isEasyMode && mainTab === 'analytics' && <ChecklistAnalyticsView jobs={jobs} drivers={drivers} currentUserEmail={currentUserEmail} activeRole={activeRole} />}
 
             {!isEasyMode && mainTab === 'inbox' && (
               <main className="max-w-2xl mx-auto p-4 pt-20 pb-32">
@@ -1135,12 +1140,6 @@ function LogisticApp() {
                       <button onClick={() => setMainTab('expenses')} className={`flex flex-col items-center transition-colors flex-1 ${mainTab === 'expenses' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}>
                         <div className={`${mainTab === 'expenses' ? 'bg-blue-50 dark:bg-blue-950/50' : 'bg-transparent'} p-1.5 rounded-md mb-0.5`}><Wallet className="w-4 h-4" /></div>
                         <span className="text-[10px] font-semibold">Gastos</span>
-                      </button>
-                    )}
-                    {activeRole === 'admin' && (
-                      <button onClick={() => setMainTab('analytics')} className={`flex flex-col items-center transition-colors flex-1 ${mainTab === 'analytics' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}>
-                        <div className={`${mainTab === 'analytics' ? 'bg-blue-50 dark:bg-blue-950/50' : 'bg-transparent'} p-1.5 rounded-md mb-0.5`}><ShieldCheck className="w-4 h-4" /></div>
-                        <span className="text-[10px] font-semibold">Análisis</span>
                       </button>
                     )}
                     {activeRole === 'driver' && (
