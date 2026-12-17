@@ -1,12 +1,36 @@
-import React from 'react';
 import { Receipt } from 'lucide-react';
+import { getPrtRejectionTimestamp, getPrtDeadlineInfo, getPrtDeadlineBadgeClass, isPrtJobRejected, isPrtJobApproved, parseLocalDateMs } from '../../../utils/helpers';
 
 export default function HistoryJobCard({ j, ...props }) {
-  const { drivers, getJobIdentifier, setSelectedHistoryJob, latestVehiclePhotos, setFullScreenPhoto, auditMode, isAdminView, setEditDateJob, setEditKmJob, setEditDriverJob, handleSingleRecalculate, processingId, onEditJob, handleDuplicateJob, generatePDF, handleShareWhatsAppPDF, handleDeleteJob, updateDoc, doc, deleteField, db, showConfirm, showAlert, getRtFinalDestination, LicensePlateBadge, VinPlateBadge, AlertCircle, Navigation, Edit2, MapPin, FileText, Clock, MapIcon, CheckCircle, Repeat, FileDown, Trash2, Share2, cpyWapp, Copy } = props;
+  const { jobs, drivers, getJobIdentifier, setSelectedHistoryJob, latestVehiclePhotos, setFullScreenPhoto, auditMode, isAdminView, setEditDateJob, handleSingleRecalculate, processingId, onEditJob, handleDuplicateJob, generatePDF, handleShareWhatsAppPDF, handleDeleteJob, updateDoc, doc, deleteField, db, showConfirm, getRtFinalDestination, LicensePlateBadge, VinPlateBadge, Edit2, MapPin, FileText, Clock, MapIcon, CheckCircle, Repeat, FileDown, Trash2, Share2, cpyWapp, Copy } = props;
   const drv = drivers?.find(d => d.email === j.acceptedByEmail);
   const driverName = drv ? drv.name : (j.checklist?.assignedDriverName || j.acceptedByEmail || 'No registrado');
   const isFailed = j.status === 'failed';
   const ident = getJobIdentifier(j);
+
+  const rtRejStatus = (() => {
+    if (j.tripType !== 'revision') return null;
+    if (isPrtJobRejected(j)) {
+      const rejTs = getPrtRejectionTimestamp(j);
+      const cleanPlate = j.plate && j.plate !== 'S/N' ? String(j.plate).trim().toUpperCase() : '';
+      const cleanVin = j.vin && j.vin !== 'S/N' ? String(j.vin).trim().toUpperCase() : '';
+      const resolvedLater = Array.isArray(jobs) && (cleanPlate || cleanVin) && jobs.some(other => {
+        if (!other || other.id === j.id || !isPrtJobApproved(other)) return false;
+        const oPlate = other.plate && other.plate !== 'S/N' ? String(other.plate).trim().toUpperCase() : '';
+        const oVin = other.vin && other.vin !== 'S/N' ? String(other.vin).trim().toUpperCase() : '';
+        const matchesVehicle = (cleanPlate && (oPlate === cleanPlate || oVin === cleanPlate)) || (cleanVin && (oVin === cleanVin || oPlate === cleanVin));
+        if (!matchesVehicle) return false;
+        const otherTs = parseLocalDateMs(other.completedAt) || parseLocalDateMs(other.createdAt) || 0;
+        return otherTs > (rejTs || 0);
+      });
+      if (resolvedLater) {
+        return { resolved: true };
+      }
+      const deadline = rejTs ? getPrtDeadlineInfo(rejTs) : null;
+      return deadline ? { resolved: false, deadline } : null;
+    }
+    return null;
+  })();
 
   return (
     <div key={j.id} onClick={() => setSelectedHistoryJob(j)} className="bg-white dark:bg-slate-900 p-4 rounded-lg shadow-xs border border-slate-200 dark:border-slate-800 flex flex-col justify-between relative hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer overflow-hidden mt-3">
@@ -70,6 +94,21 @@ export default function HistoryJobCard({ j, ...props }) {
       </div>
 
       {isFailed && <p className="text-red-600 dark:text-red-400 text-xs mb-3 ml-2 font-medium line-clamp-2">Razón: {j.failedReason}</p>}
+      {j.tripType === 'revision' && j.rtData?.isRejection && (
+        <div className="mb-2 ml-2 inline-flex items-center gap-1.5 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/60 text-red-700 dark:text-red-400 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider w-fit">
+          Por rechazo: {j.rtData.rejectionType === 'mecanico' ? 'Mecánico' : 'Visual'}{j.rtData.rejectionReason ? ` · ${j.rtData.rejectionReason}` : ''}
+        </div>
+      )}
+      {rtRejStatus && (
+        <div className={`mb-2.5 ml-2 inline-flex items-center gap-1.5 border px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider w-fit ${
+          rtRejStatus.resolved
+            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-400'
+            : getPrtDeadlineBadgeClass(rtRejStatus.deadline.status)
+        }`}>
+          <Clock className="w-3 h-3 shrink-0" />
+          <span>{rtRejStatus.resolved ? 'Re-revisión aprobada posteriormente' : rtRejStatus.deadline.label}</span>
+        </div>
+      )}
 
       {/* Main Content Area: Timeline + Stats */}
       <div className="flex gap-3.5 mb-3.5 pl-2">
@@ -158,7 +197,7 @@ export default function HistoryJobCard({ j, ...props }) {
               onClick={(e) => { e.stopPropagation(); showConfirm("¿Aprobado con Ayuda?", async () => { await updateDoc(doc(db, 'transport_jobs', j.id), { prt_result: 'aprobado_ayuda', checklist: { ...(j.checklist || {}), rtStatus: 'aprobado_ayuda' }, status: 'completed', failedReason: deleteField() }); }); }}
               className={`flex-1 py-1.5 rounded text-[10px] font-semibold uppercase transition-colors ${j.prt_result === 'aprobado_ayuda' || j.checklist?.rtStatus === 'aprobado_ayuda' ? 'bg-amber-600 text-white' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:text-amber-600'}`}>Ayuda</button>
             <button
-              onClick={(e) => { e.stopPropagation(); showConfirm("¿Rechazado?", async () => { await updateDoc(doc(db, 'transport_jobs', j.id), { prt_result: 'rechazado', checklist: { ...(j.checklist || {}), rtStatus: 'rechazado' }, status: 'failed', failedReason: 'Rechazo en Planta PRT (Editado por Admin)' }); }); }}
+              onClick={(e) => { e.stopPropagation(); showConfirm("¿Rechazado?", async () => { await updateDoc(doc(db, 'transport_jobs', j.id), { prt_result: 'rechazado', prtRejectedAt: j.prtRejectedAt || Date.now(), checklist: { ...(j.checklist || {}), rtStatus: 'rechazado' }, status: 'failed', failedReason: 'Rechazo en Planta PRT (Editado por Admin)' }); }); }}
               className={`flex-1 py-1.5 rounded text-[10px] font-semibold uppercase transition-colors ${j.prt_result === 'rechazado' || j.checklist?.rtStatus === 'rechazado' ? 'bg-red-600 text-white' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:text-red-600'}`}>Rechazo</button>
           </div>
         </div>

@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { FileText, X, MapPin, AlertCircle, Loader2, Receipt, CheckSquare, Check, CheckCircle, Wrench, Copy, Fuel, User, Clock, Camera } from 'lucide-react';
 import { db, storage } from '../../../firebase';
 import { ref, listAll, getDownloadURL } from 'firebase/storage';
 import { doc, updateDoc } from 'firebase/firestore';
+import { getPrtRejectionTimestamp, getPrtDeadlineInfo, getPrtDeadlineBadgeClass, isPrtJobRejected } from '../../../utils/helpers';
 
 export default function HistoryModal({
   selectedHistoryJob,
@@ -167,6 +168,34 @@ export default function HistoryModal({
               </div>
             </div>
           </div>
+
+          {selectedHistoryJob.tripType === 'revision' && (selectedHistoryJob.rtData?.isRejection || isPrtJobRejected(selectedHistoryJob)) && (() => {
+            const rejTs = getPrtRejectionTimestamp(selectedHistoryJob);
+            const deadlineInfo = rejTs ? getPrtDeadlineInfo(rejTs) : null;
+            return (
+              <div className={`p-3.5 rounded-md border space-y-1.5 ${deadlineInfo ? getPrtDeadlineBadgeClass(deadlineInfo.status) : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800/60 text-red-700 dark:text-red-300'}`}>
+                <p className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 shrink-0" /> Control PRT (Rechazo y Plazo 15 días)
+                </p>
+                {selectedHistoryJob.rtData?.isRejection && (
+                  <p className="text-xs font-semibold">
+                    Ingreso por rechazo: <strong>{selectedHistoryJob.rtData.rejectionType === 'mecanico' ? 'Mecánico' : 'Visual'}</strong>
+                    {selectedHistoryJob.rtData.rejectionReason ? ` — ${selectedHistoryJob.rtData.rejectionReason}` : ''}
+                  </p>
+                )}
+                {isPrtJobRejected(selectedHistoryJob) && (selectedHistoryJob.checklist?.rtRejectReason || selectedHistoryJob.prt_reason || selectedHistoryJob.failedReason) && (
+                  <p className="text-xs font-semibold">
+                    Motivo rechazo PRT: {selectedHistoryJob.checklist?.rtRejectReason || selectedHistoryJob.prt_reason || selectedHistoryJob.failedReason}
+                  </p>
+                )}
+                {deadlineInfo && (
+                  <p className="text-xs font-mono font-bold">
+                    {deadlineInfo.label} (Rechazo: {deadlineInfo.rejectionDateStr} · Límite: {deadlineInfo.deadlineDateStr})
+                  </p>
+                )}
+              </div>
+            );
+          })()}
 
           {/* 2. VIAJE Y KILOMETRAJE */}
           <div>
@@ -364,7 +393,7 @@ export default function HistoryModal({
 
               {selectedHistoryJob.checklist?.carDamages && (() => {
                 const damagedZones = Object.entries(selectedHistoryJob.checklist.carDamages)
-                  .filter(([_, d]) => d && d.status && d.status !== 'ok');
+                  .filter(([, d]) => d && d.status && d.status !== 'ok');
                 if (damagedZones.length === 0) return null;
                 return (
                   <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
@@ -685,7 +714,7 @@ export default function HistoryModal({
               <div>
                 <h4 className="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400 tracking-wider mb-2 border-b border-slate-200 dark:border-slate-800 pb-1">5. Galería Fotográfica</h4>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {uniquePhotosList.map(({ key: k, url: v, label }) => {
+                  {uniquePhotosList.map(({ url: v, label }) => {
                     return (
                       <div key={v} className="relative group rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 aspect-square cursor-pointer" onClick={() => setFullScreenPhoto(v)}>
                         <img src={v} alt={label} className="w-full h-full object-cover" />

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X, Trash2, Camera, RotateCw } from 'lucide-react';
 import { rotateImage90Degrees } from '../../utils/helpers';
 

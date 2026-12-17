@@ -1,5 +1,3 @@
-import React from 'react';
-
 // 1. Guardamos los diseños "puros" en constantes (Solo se dibujan en memoria 1 vez)
 const autoShape = (
   <div className="w-full h-full bg-white rounded-[40px] border-[6px] border-slate-500 relative overflow-hidden flex flex-col justify-between p-2 shadow-inner">

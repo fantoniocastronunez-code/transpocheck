@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Trophy, Eye, X, MapPin, Navigation, EyeOff, Archive, RefreshCw, Calendar, CheckCircle } from 'lucide-react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { Trophy, Eye, X, MapPin, Navigation, EyeOff, Archive, RefreshCw, Calendar } from 'lucide-react';
 import { updateDoc, doc, onSnapshot } from 'firebase/firestore';
 import { getMonthKey, syncMonthJobs } from '../../utils/statsSync';
 import { getAssignableDrivers } from '../../utils/helpers';
@@ -139,7 +139,7 @@ export default function LeaderboardView({ jobs = [], drivers = [], isAdminView, 
       // 1. Intentar actualizar en transport_jobs si aún existe
       try {
         await updateDoc(doc(db, 'transport_jobs', job.id), { [field]: newVal });
-      } catch (errLive) {
+      } catch {
         // Documento ya eliminado de transport_jobs (>30 días), se manejará en monthly_stats
       }
 

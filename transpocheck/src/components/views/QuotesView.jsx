@@ -1,10 +1,10 @@
-import React, { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { addDoc, collection, doc, updateDoc, deleteDoc, setDoc, onSnapshot, getDocs, increment, writeBatch } from 'firebase/firestore';
 import {
   Calculator, MapPin, Fuel, DollarSign, Plus, CheckCircle,
-  User, Truck, Receipt, Printer, Send, Save, ArrowRight, X, MessageCircle, Mail, MoreVertical, Calendar, Sparkles,
-  Settings, Sliders, Hash, RotateCcw, Building2, Briefcase, Phone, Globe, FileText, Check, Download, Smartphone,
-  FlaskConical, Filter, Loader2, FileSpreadsheet, Trash2
+  User, Receipt, Send, Save, X, MessageCircle, Mail, MoreVertical, Calendar, Sparkles,
+  Settings, Hash, Building2, Briefcase, FileText, Download, Smartphone,
+  FlaskConical, Loader2, FileSpreadsheet, Trash2
 } from 'lucide-react';
 import { formatMoney, copyTextToClipboard, getAssignableDrivers } from '../../utils/helpers';
 import { getPlatformConfig } from '../../utils/platformConfig';
@@ -151,7 +151,6 @@ const parseQuotesCSV = (csvText, currentUserEmail) => {
   let quoteIdx = firstRow.findIndex(h => /^(quote|cotizacion|numero|nro|folio|correlativo)$/i.test(h) || h.includes('quote') || h.includes('cotiz'));
   let customerIdx = firstRow.findIndex(h => /^(costumer|customer|cliente|empresa|contacto)$/i.test(h) || h.includes('costumer') || h.includes('customer') || h.includes('client'));
   let salespersonIdx = firstRow.findIndex(h => /^(salesperson|vendedor|ejecutivo|emisor|creado por)$/i.test(h) || h.includes('sales') || h.includes('vendedor') || h.includes('ejecut'));
-  let statusIdx = firstRow.findIndex(h => /^(status|estado)$/i.test(h) || h.includes('status') || h.includes('estado'));
   let amountIdx = firstRow.findIndex(h => /^(amount|monto|total|valor|precio|price)$/i.test(h) || h.includes('amount') || h.includes('monto') || h.includes('total') || h.includes('precio'));
 
   const hasHeader = (dateIdx !== -1 || quoteIdx !== -1 || customerIdx !== -1 || amountIdx !== -1);
@@ -163,7 +162,6 @@ const parseQuotesCSV = (csvText, currentUserEmail) => {
   if (quoteIdx === -1) quoteIdx = 1;
   if (customerIdx === -1) customerIdx = 2;
   if (salespersonIdx === -1) salespersonIdx = 3;
-  if (statusIdx === -1) statusIdx = 4;
   if (amountIdx === -1) {
     amountIdx = parsedRows[0].length > 5 ? 5 : (parsedRows[0].length - 1);
   }
@@ -278,7 +276,7 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
   const [quoteMode, setQuoteMode] = useState(() => {
     try {
       return localStorage.getItem('preferred_quote_mode') || 'simple';
-    } catch (e) {
+    } catch {
       return 'simple';
     }
   });
@@ -287,7 +285,7 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
     setQuoteMode(mode);
     try {
       localStorage.setItem('preferred_quote_mode', mode);
-    } catch (e) { }
+    } catch { /* ignore */ }
   };
 
   // Modo Cotización de Prueba (Test / Simulación)
@@ -304,7 +302,6 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
     minDigits: 4,
     includeYear: false
   });
-  const [showConfigModal, setShowConfigModal] = useState(false);
   const [tempConfig, setTempConfig] = useState({
     prefix: 'COT-',
     nextNumber: 1,
@@ -427,7 +424,6 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
 
   // Estados para Edición, Menús y Modales
   const [editingQuoteId, setEditingQuoteId] = useState(null);
-  const [showSendModal, setShowSendModal] = useState(false);
 
   // Estados para Importación de Cotizaciones vía CSV
   const [isImportingCSV, setIsImportingCSV] = useState(false);
@@ -749,7 +745,6 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
       setCorrelativeConfig(payload);
       showAlert(`✅ Configuración de correlativo guardada. Próxima: ${formatCorrelativeNumber(payload, num)}`);
       setShowClientConfigModal(false);
-      setShowConfigModal(false);
     } catch (err) {
       console.error("[ERR-QUOTE-CFG-SAVE-01]", err);
       showAlert("❌ [ERR-QUOTE-CFG-SAVE-01] Error al guardar la configuración del correlativo.");
@@ -774,14 +769,8 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
     setShowClientConfigModal(true);
   };
 
-  // Abrir Modal de Configuración de Correlativo (Redirige a la pestaña correspondiente)
-  const handleOpenConfigModal = () => handleOpenGeneralConfigModal('correlative');
-
   // Abrir Modal de Configuración Directa de Nuestra Empresa Emisora (Cabecera / Membrete)
   const handleOpenIssuerConfigModal = () => handleOpenGeneralConfigModal('issuer');
-
-  // Abrir Modal de Configuración Directa de Pie de Página y Validez
-  const handleOpenFooterConfigModal = () => handleOpenGeneralConfigModal('footer');
 
   // Abrir Modal de Configuración de Cliente y Empresa
   const handleOpenClientConfigModal = (clientNameToPreselect) => {
@@ -1506,7 +1495,7 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0);
           resolve(canvas.toDataURL('image/png'));
-        } catch (e) {
+        } catch {
           resolve(`${window.location.origin}/LogoLogistica.png`);
         }
       };
@@ -1547,7 +1536,6 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
     const issuerFullContact = [issuerCompany.phone, issuerCompany.email].filter(Boolean).join(' • ');
     const hasIva = qData.ivaAmount > 0;
     const logoSrc = customLogoUrl || `${window.location.origin}/LogoLogistica.png`;
-    const vehicleText = [qData.brand, qData.model].filter(Boolean).join(' ');
     const validityDaysVal = issuerCompany.validityDays || 15;
     const validityHeader = qData.isTest ? 'Documento de simulación' : `Válida por ${validityDaysVal} días corridos`;
     const validityFooterText = issuerCompany.validityText || `Esta cotización formal tiene una validez de ${validityDaysVal} días corridos a contar de su fecha de emisión.`;

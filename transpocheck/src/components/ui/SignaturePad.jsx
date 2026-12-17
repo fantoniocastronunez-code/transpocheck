@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import { Eraser, Maximize, Minimize, CheckCircle } from 'lucide-react';
 
 export default function SignaturePad({ initialData, onSave, onClear, onChange }) {

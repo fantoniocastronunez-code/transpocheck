@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { db } from '../../../firebase'; // Asumiendo que esta es la ruta, ajustar si es necesario
-import { getVehicleIdentifierLabel } from '../../../utils/helpers'; // Asumiendo la ruta
+import { getInitialPrtChecklistCosts } from '../../../utils/helpers';
 import { useChecklistSync } from './hooks/useChecklistSync';
 
 const ChecklistContext = createContext();
@@ -26,8 +26,11 @@ export const ChecklistProvider = ({ children, job, currentUserEmail, onCancel, o
     }
   }
 
+  const initialPrtCosts = isEasyMode ? {} : getInitialPrtChecklistCosts(job);
+
   const defaultData = {
     client: job?.client || '', manualClient: '', brand: job?.brand || '', model: job?.model || '', plateOrVin: job?.plate || job?.vin || '', origin: job?.origin || '', destination: job?.destination || '',
+    ...initialPrtCosts,
     vehicleType: job?.checklist?.vehicleType || job?.vehicleType || matchedVehicle?.vehicleType || matchedVehicle?.type || 'auto',
     isChassisCab: job?.checklist?.isChassisCab ?? job?.isChassisCab ?? matchedVehicle?.isChassisCab ?? false,
     fuelLevel: 50, mileage: job?.checklist?.mileage || '',
@@ -67,8 +70,8 @@ export const ChecklistProvider = ({ children, job, currentUserEmail, onCancel, o
 
   // Instanciar Sincronización y Guardado en Segundo Plano
   const sync = useChecklistSync({
-    job, isQuick, formData, setFormData, step, setStep, isDraftLoaded, setIsDraftLoaded,
-    defaultData, matchedVehicle, drivers, currentUserEmail, uploadImageToStorage, pushSyncTask, showAlert
+    job, isQuick, isEasyMode, formData, setFormData, step, setStep, isDraftLoaded, setIsDraftLoaded,
+    defaultData, matchedVehicle, uploadImageToStorage
   });
 
   const value = {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { X, HardDrive } from 'lucide-react';
 import { storage } from '../../firebase';
 import ConfigClients from './Config/ConfigClients';
@@ -74,7 +74,7 @@ export default function ConfigView({ currentUserEmail, allClientsList, customCli
     try {
       const saved = sessionStorage.getItem('config_active_subtab');
       return saved || 'clients';
-    } catch (e) {
+    } catch {
       return 'clients';
     }
   });
@@ -85,7 +85,7 @@ export default function ConfigView({ currentUserEmail, allClientsList, customCli
     setConfigSubTab(tab);
     try {
       sessionStorage.setItem('config_active_subtab', tab);
-    } catch (e) {}
+    } catch { /* ignore */ }
   };
   
   // Validar permisos solo para asegurar que la pestaña activa sea lícita, sin forzar 'clients' si el usuario ya está en otra pestaña permitida
@@ -116,7 +116,7 @@ export default function ConfigView({ currentUserEmail, allClientsList, customCli
       setConfigSubTab(fallbackTab);
       try {
         sessionStorage.setItem('config_active_subtab', fallbackTab);
-      } catch (e) {}
+      } catch { /* ignore */ }
     }
   }, [adminPermissions, isSuperAdmin, configSubTab]);
 

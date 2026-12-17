@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Clock } from 'lucide-react';
 
 // --- OPTIMIZACIÓN: Matemática de tiempo blindada para soportar horas y prevenir desbordes ---

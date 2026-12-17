@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { doc, updateDoc } from 'firebase/firestore';
 import { User, Camera, CheckCircle } from 'lucide-react';
 import { resizeImage } from '../../utils/helpers';

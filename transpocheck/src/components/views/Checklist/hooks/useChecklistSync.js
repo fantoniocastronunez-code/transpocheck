@@ -2,9 +2,10 @@ import { useEffect, useRef, useCallback } from 'react';
 import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import { db } from '../../../../firebase';
 import { saveLocalDraft, getLocalDraft, deleteLocalDraft } from '../../../../utils/localDrafts';
+import { getInitialPrtChecklistCosts } from '../../../../utils/helpers';
 
 export const useChecklistSync = ({
-  job, isQuick, formData, setFormData, step, setStep, isDraftLoaded, setIsDraftLoaded, defaultData, matchedVehicle, drivers, currentUserEmail, uploadImageToStorage, pushSyncTask, showAlert
+  job, isQuick, isEasyMode = false, formData, setFormData, step, setStep, isDraftLoaded, setIsDraftLoaded, defaultData, matchedVehicle, uploadImageToStorage
 }) => {
   const formDataRef = useRef(formData);
   const stepRef = useRef(step);
@@ -78,6 +79,9 @@ export const useChecklistSync = ({
       if (job.tripType === 'revision') {
         updates.prt_result = fbDraftData.rtStatus;
         updates.prt_reason = fbDraftData.rtRejectReason || '';
+        if (fbDraftData.rtStatus === 'rechazado' && !job?.prtRejectedAt) {
+          updates.prtRejectedAt = fbDraftData.prtFinishTime || Date.now();
+        }
 
         if (fbDraftData.rtStatus !== 'pendiente' && job.phase === 'arrived_prt') {
           updates.phase = 'prt_done';
@@ -259,6 +263,15 @@ export const useChecklistSync = ({
         draftData.rtReturnDestination = data.checklist?.rtReturnDestination || data.draft?.formData?.rtReturnDestination || '';
       }
       draftData.vehicleType = data?.checklist?.vehicleType || data?.vehicleType || matchedVehicle?.vehicleType || matchedVehicle?.type || draftData.vehicleType || 'auto';
+
+      if (!isEasyMode && data?.tripType === 'revision') {
+        const preloadedCosts = getInitialPrtChecklistCosts(data);
+        Object.entries(preloadedCosts).forEach(([costKey, costVal]) => {
+          if (draftData[costKey] === undefined) {
+            draftData[costKey] = costVal;
+          }
+        });
+      }
 
       // Integrar fotos de documentos de la ficha del vehículo si no están en el borrador
       if (matchedVehicle?.docsPhotos) {

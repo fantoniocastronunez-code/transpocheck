@@ -30,42 +30,42 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
     try {
       const saved = localStorage.getItem('app_cache_jobs');
       return saved ? JSON.parse(saved) : [];
-    } catch (e) { return []; }
+    } catch { return []; }
   });
 
   const [drivers, setDrivers] = useState(() => {
     try {
       const saved = localStorage.getItem('app_cache_drivers');
       return saved ? JSON.parse(saved) : [];
-    } catch (e) { return []; }
+    } catch { return []; }
   });
 
   const [expenses, setExpenses] = useState(() => {
     try {
       const saved = localStorage.getItem('app_cache_expenses');
       return saved ? JSON.parse(saved) : [];
-    } catch (e) { return []; }
+    } catch { return []; }
   });
 
   const [vehicles, setVehicles] = useState(() => {
     try {
       const saved = localStorage.getItem('app_cache_vehicles');
       return saved ? JSON.parse(saved) : [];
-    } catch (e) { return []; }
+    } catch { return []; }
   });
 
   const [vehicleModels, setVehicleModels] = useState(() => {
     try {
       const saved = localStorage.getItem('app_cache_vehicle_models');
       return saved ? JSON.parse(saved) : [];
-    } catch (e) { return []; }
+    } catch { return []; }
   });
 
   const [customClients, setCustomClients] = useState(() => {
     try {
       const saved = localStorage.getItem('app_cache_custom_clients');
       return saved ? JSON.parse(saved) : [];
-    } catch (e) { return []; }
+    } catch { return []; }
   });
 
   const [broadcast, setBroadcast] = useState(null);
@@ -75,7 +75,7 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
     try {
       const cached = localStorage.getItem('app_cache_drivers');
       return !!(cached && cached.length > 5);
-    } catch (e) { return false; }
+    } catch { return false; }
   });
 
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -286,7 +286,7 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
       const finishedWithDrafts = jobs.filter(j => (j.status === 'completed' || j.status === 'failed') && j.draft);
       for (const j of finishedWithDrafts) {
          try { await updateDoc(doc(db, 'transport_jobs', j.id), { draft: deleteField() }); } 
-         catch (e) { /* Ignorar error */ }
+         catch { /* Ignorar error */ }
       }
     };
     if (jobs.length > 0) cleanupDrafts();
@@ -312,7 +312,7 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
         setJobs(finalJobs);
         try {
           localStorage.setItem('app_cache_jobs', JSON.stringify(stripHeavyDataForStorage(finalJobs.slice(0, 50))));
-        } catch (e) { /* ignore quota */ }
+        } catch { /* ignore quota */ }
       };
 
       // 1. Trabajos activos
@@ -349,7 +349,7 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
         setExpenses(docs);
         try {
           localStorage.setItem('app_cache_expenses', JSON.stringify(stripHeavyDataForStorage(docs.slice(0, 50))));
-        } catch (e) { /* ignore quota */ }
+        } catch { /* ignore quota */ }
       }, (err) => console.error("[ERR-FB-EXP-01]", err));
       unsubs.push(unsubExpenses);
 
@@ -378,7 +378,7 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
         setJobs(docs);
         try {
           localStorage.setItem('app_cache_jobs', JSON.stringify(stripHeavyDataForStorage(docs.slice(0, 50))));
-        } catch (e) { /* ignore quota */ }
+        } catch { /* ignore quota */ }
         isFirstLoad.current = false;
       }, (err) => console.error("[ERR-FB-JOBS-ADMIN]", err));
       unsubs.push(unsubJobs);
@@ -389,7 +389,7 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
         setExpenses(docs);
         try {
           localStorage.setItem('app_cache_expenses', JSON.stringify(stripHeavyDataForStorage(docs.slice(0, 50))));
-        } catch (e) { /* ignore quota */ }
+        } catch { /* ignore quota */ }
       }, (err) => console.error("[ERR-FB-EXP-ADMIN]", err));
       unsubs.push(unsubExpenses);
     }
@@ -400,7 +400,7 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
       setDrivers(docs);
       try {
         localStorage.setItem('app_cache_drivers', JSON.stringify(docs));
-      } catch (e) { /* ignore quota */ }
+      } catch { /* ignore quota */ }
       setDataLoaded(true); // Candado maestro abierto
     }, (err) => console.error("[ERR-FB-DRIVERS]", err));
     unsubs.push(unsubDrivers);
@@ -410,7 +410,7 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
       setVehicles(docs);
       try {
         localStorage.setItem('app_cache_vehicles', JSON.stringify(stripHeavyDataForStorage(docs)));
-      } catch (e) { /* ignore quota */ }
+      } catch { /* ignore quota */ }
     }, (err) => console.error("[ERR-FB-VEHICLES]", err));
     unsubs.push(unsubVehicles);
 
@@ -419,7 +419,7 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
       setVehicleModels(docs);
       try {
         localStorage.setItem('app_cache_vehicle_models', JSON.stringify(docs));
-      } catch (e) { /* ignore quota */ }
+      } catch { /* ignore quota */ }
     }, (err) => console.error("[ERR-FB-MODELS]", err));
     unsubs.push(unsubVehicleModels);
 
@@ -428,7 +428,7 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
       setCustomClients(docs);
       try {
         localStorage.setItem('app_cache_custom_clients', JSON.stringify(docs));
-      } catch (e) { /* ignore quota */ }
+      } catch { /* ignore quota */ }
     }, (err) => console.error("[ERR-FB-CLIENTS]", err));
     unsubs.push(unsubClients);
 

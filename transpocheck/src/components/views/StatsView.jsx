@@ -1,9 +1,9 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { 
     BarChart3, Users, Car, CheckCircle, Map as MapIcon, Navigation, Repeat, X, MapPin, 
-    DollarSign, Download, ChevronLeft, ChevronRight, Calendar, Shield, Clock, Settings,
-    RefreshCw, Trash2, Database, AlertCircle
+    DollarSign, Download, ChevronLeft, ChevronRight, Calendar, Shield, Settings,
+    RefreshCw, Trash2, Database
 } from 'lucide-react';
 import { getVehicleIdentifierLabel } from '../../utils/helpers';
 import { 
@@ -15,7 +15,7 @@ import {
     removeJobFromMonthlyStats 
 } from '../../utils/statsSync';
 
-export default function StatsView({ jobs = [], drivers = [], vehicles = [], allClientsList = [], db, showAlert, showConfirm }) {
+export default function StatsView({ jobs = [], drivers = [], db, showAlert, showConfirm }) {
     // Estado del modal de detalles
     const [modalData, setModalData] = useState(null);
     
@@ -24,9 +24,7 @@ export default function StatsView({ jobs = [], drivers = [], vehicles = [], allC
 
     // Estado local de las estadísticas sincronizadas desde Firestore
     const [storedStats, setStoredStats] = useState(null);
-    const [jobsSummaryMap, setJobsSummaryMap] = useState({});
     const [isSyncing, setIsSyncing] = useState(false);
-    const [syncSuccess, setSyncSuccess] = useState(false);
 
     const currentMonthKey = getMonthKey(viewDate) || `${viewDate.getFullYear()}-${(viewDate.getMonth() + 1).toString().padStart(2, '0')}`;
 
@@ -39,7 +37,6 @@ export default function StatsView({ jobs = [], drivers = [], vehicles = [], allC
             if (docSnap.exists()) {
                 const data = docSnap.data();
                 const summary = data.jobsSummary || {};
-                setJobsSummaryMap(summary);
 
                 const jobsList = Object.values(summary).sort((a, b) => 
                     (b.completedAt || b.createdAt || 0) - (a.completedAt || a.createdAt || 0)
@@ -55,7 +52,6 @@ export default function StatsView({ jobs = [], drivers = [], vehicles = [], allC
                 }
             } else {
                 setStoredStats(null);
-                setJobsSummaryMap({});
             }
         }, (err) => {
             console.error('[ERR-STATS-SNAPSHOT-01] Error escuchando monthly_stats:', err);
@@ -70,15 +66,10 @@ export default function StatsView({ jobs = [], drivers = [], vehicles = [], allC
     useEffect(() => {
         if (!db || !currentMonthKey || syncLockRef.current) return;
 
-        let isMounted = true;
         const autoSync = async () => {
             syncLockRef.current = true;
             try {
-                const result = await syncMonthJobs(db, currentMonthKey, jobs, drivers);
-                if (isMounted && result?.stats) {
-                    setSyncSuccess(true);
-                    setTimeout(() => { if (isMounted) setSyncSuccess(false); }, 3000);
-                }
+                await syncMonthJobs(db, currentMonthKey, jobs, drivers);
             } catch (err) {
                 console.error('[ERR-STATS-AUTOSYNC-01] Error en auto-sincronización:', err);
             } finally {
@@ -87,8 +78,6 @@ export default function StatsView({ jobs = [], drivers = [], vehicles = [], allC
         };
 
         autoSync();
-
-        return () => { isMounted = false; };
     }, [db, currentMonthKey, jobs, drivers]);
 
     // 3. CÁLCULO DE MÉTRICAS VISUALES
@@ -157,7 +146,8 @@ export default function StatsView({ jobs = [], drivers = [], vehicles = [], allC
 
     const handlePRTClick = (type) => {
         const mJobs = (stats.monthlyJobs || []).filter(j => j.tripType === 'revision');
-        let filtered = [], title = "";
+        let filtered;
+        let title;
         if (type === 'approved') {
             filtered = mJobs.filter(j => j.status !== 'failed' && j.prt_result !== 'rechazado' && j.prt_result !== 'aprobado_ayuda');
             title = "Revisiones Legales (Aprobadas)";

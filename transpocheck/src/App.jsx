@@ -1,25 +1,19 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { signOut, signInWithPopup } from 'firebase/auth';
-import { doc, updateDoc, setDoc, deleteField, onSnapshot, collection, getDocs } from 'firebase/firestore';
+import { doc, updateDoc, setDoc, onSnapshot, collection, getDocs } from 'firebase/firestore';
 
 import {
-  Car, MapPin, Camera, CheckCircle, FileText, Download, Plus, User, Navigation,
-  AlertCircle, Users, ClipboardList, Trash2, FileDown, LogOut, MoreVertical, Copy,
-  Zap, Edit2, Bell, Share2, X, Wallet, ArrowUpCircle, ArrowDownCircle, Receipt, Truck,
-  XCircle, Trophy, Eye, Clock, Save, Search, CloudOff, Wifi, QrCode, Sun, Moon,
-  Settings, ChevronUp, ChevronDown, ChevronRight, Fuel, Megaphone, Star, ShieldCheck, Activity, AlertTriangle
+  Car, MapPin, CheckCircle, FileText, Download, Plus, User,
+  AlertCircle, Users, ClipboardList, Trash2, LogOut,
+  Bell, X, Wallet, Receipt, Truck,
+  XCircle, Trophy, Eye, Clock, Search, CloudOff, Wifi, Sun, Moon,
+  Settings, ChevronRight, Megaphone, Star, ShieldCheck, Activity, AlertTriangle
 } from 'lucide-react';
 
-import SignaturePad from './components/ui/SignaturePad';
-import CustomClientSelector from './components/ui/CustomClientSelector';
-import LicensePlateBadge from './components/ui/LicensePlateBadge';
-import VehicleShapeIcon from './components/ui/VehicleShapeIcon';
-import SwipeButton from './components/ui/SwipeButton';
-import WaitTimerBadge from './components/ui/WaitTimerBadge';
 import { DevMenu } from './components/ui/DevMenu';
 import { ImageViewer } from './components/ui/ImageViewer';
-import { DEFAULT_CLIENTES, LICENCIAS, formatMoney, formatDateDisplay, resizeImage, safeStorageSet, safeStorageRemove, safeStorageSetJson, getAssignableDrivers } from './utils/helpers';
+import { formatDateDisplay, safeStorageSet, safeStorageRemove, safeStorageSetJson, getAssignableDrivers } from './utils/helpers';
 import { getPlatformConfig } from './utils/platformConfig';
 
 const LazyUpdateFallback = () => {
@@ -51,18 +45,18 @@ const lazyWithRetry = (componentImport) =>
       pageHasAlreadyBeenForceRefreshed = JSON.parse(
         window.localStorage.getItem('page-has-been-force-refreshed') || 'false'
       );
-    } catch (e) {
+    } catch {
       console.warn("localStorage not accessible");
     }
     try {
       const component = await componentImport();
-      try { window.localStorage.setItem('page-has-been-force-refreshed', 'false'); } catch (e) { }
+      try { window.localStorage.setItem('page-has-been-force-refreshed', 'false'); } catch { /* ignore */ }
       return component;
     } catch (error) {
       console.error("[ERR-APP-CHUNK-01] Error en lazy load:", error);
       if (!pageHasAlreadyBeenForceRefreshed) {
-        try { window.localStorage.setItem('page-has-been-force-refreshed', 'true'); } catch (e) { }
-        try { window.sessionStorage.setItem('page-has-been-force-refreshed', 'true'); } catch (e) { }
+        try { window.localStorage.setItem('page-has-been-force-refreshed', 'true'); } catch { /* ignore */ }
+        try { window.sessionStorage.setItem('page-has-been-force-refreshed', 'true'); } catch { /* ignore */ }
         // Destruir el Service Worker (PWA Caché) para obligar a descargar la nueva versión
         if ('serviceWorker' in navigator) {
           navigator.serviceWorker.getRegistrations().then(function (registrations) {
@@ -99,7 +93,6 @@ const ChecklistForm = lazyWithRetry(() => import('./components/views/Checklist/C
 const VehicleHistoryView = lazyWithRetry(() => import('./components/views/VehicleHistoryView'));
 const StatsView = lazyWithRetry(() => import('./components/views/StatsView'));
 const DriverDashboardView = lazyWithRetry(() => import('./components/views/DriverDashboardView'));
-const ActivityView = lazyWithRetry(() => import('./components/views/ActivityView'));
 const QuotesView = lazyWithRetry(() => import('./components/views/QuotesView'));
 
 // EL NUEVO MOTOR (Hook)
@@ -110,12 +103,11 @@ function LogisticApp() {
   const navigate = useNavigate();
 
   const clientTrack = searchParams.get('client');
-  const liveTrackId = searchParams.get('track');
   const rawSign = searchParams.get('sign');
   const signTrackId = rawSign ? rawSign.replace(/[^a-zA-Z0-9_-]/g, '') : null;
   const rawRelay = searchParams.get('relay');
   const relayJobId = rawRelay ? rawRelay.replace(/[^a-zA-Z0-9_-]/g, '') : null;
-  const APP_VERSION = "v1.3.43"; // IMPORTANT: Update this version string when making changes.
+  const APP_VERSION = "v1.3.44"; // IMPORTANT: Update this version string when making changes.
   const platformConfig = getPlatformConfig();
 
   // VARIABLES MÁGICAS: Atrapan lo que Android nos comparte desde CamScanner o Adobe Scan
@@ -125,34 +117,33 @@ function LogisticApp() {
   // NUEVO: Memoria persistente para recordar la última pantalla y simulaciones activas
   const [adminTab, setAdminTab] = useState(() => {
     try { return localStorage.getItem('app_adminTab') || 'dashboard'; }
-    catch (e) { return 'dashboard'; }
+    catch { return 'dashboard'; }
   });
   const [selectedJob, setSelectedJob] = useState(() => {
     try {
       const saved = localStorage.getItem('app_selectedJob');
       return saved ? JSON.parse(saved) : null;
-    } catch (e) { return null; }
+    } catch { return null; }
   });
   const [editingJob, setEditingJob] = useState(() => {
     try {
       const saved = localStorage.getItem('app_editingJob');
       return saved ? JSON.parse(saved) : null;
-    } catch (e) { return null; }
+    } catch { return null; }
   });
-  const [currentView, setCurrentView] = useState(() => { try { return localStorage.getItem('app_currentView') || 'main'; } catch (e) { return 'main'; } });
   const [mainTab, setMainTab] = useState(() => {
     try {
       const saved = localStorage.getItem('app_mainTab');
       return saved && saved !== 'analytics' ? saved : 'jobs';
-    } catch (e) {
+    } catch {
       return 'jobs';
     }
   });
-  const [activeRole, setActiveRole] = useState(() => { try { return localStorage.getItem('app_activeRole') || 'driver'; } catch (e) { return 'driver'; } });
+  const [activeRole, setActiveRole] = useState(() => { try { return localStorage.getItem('app_activeRole') || 'driver'; } catch { return 'driver'; } });
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
-  const [simulatedClient, setSimulatedClient] = useState(() => { try { return localStorage.getItem('app_simulatedClient') || ''; } catch (e) { return ''; } });
-  const [simulatedDriverEmail, setSimulatedDriverEmail] = useState(() => { try { return localStorage.getItem('app_simulatedDriver') || ''; } catch (e) { return ''; } });
-  const [favDriverEmail, setFavDriverEmail] = useState(() => { try { return localStorage.getItem('favDriverEmail') || ''; } catch (e) { return ''; } });
+  const [simulatedClient, setSimulatedClient] = useState(() => { try { return localStorage.getItem('app_simulatedClient') || ''; } catch { return ''; } });
+  const [simulatedDriverEmail, setSimulatedDriverEmail] = useState(() => { try { return localStorage.getItem('app_simulatedDriver') || ''; } catch { return ''; } });
+  const [favDriverEmail, setFavDriverEmail] = useState(() => { try { return localStorage.getItem('favDriverEmail') || ''; } catch { return ''; } });
 
   // NUEVO: Sincronización automática de la memoria cada vez que cambias de vista
   useEffect(() => { safeStorageSet('app_adminTab', adminTab); }, [adminTab]);
@@ -193,7 +184,6 @@ function LogisticApp() {
       safeStorageRemove('app_editingJob');
     }
   }, [editingJob]);
-  useEffect(() => { safeStorageSet('app_currentView', currentView); }, [currentView]);
   useEffect(() => { safeStorageSet('app_mainTab', mainTab); }, [mainTab]);
   useEffect(() => { safeStorageSet('app_activeRole', activeRole); }, [activeRole]);
   useEffect(() => { safeStorageSet('app_simulatedClient', simulatedClient); }, [simulatedClient]);
@@ -278,7 +268,7 @@ function LogisticApp() {
 
   // EL HOOK QUE HACE TODO EL TRABAJO SUCIO
   const {
-    user, actualUserEmail, currentUserEmail, isRealAdmin, isSuperAdmin, isQuoter, isPartTime,
+    user, actualUserEmail, currentUserEmail, isRealAdmin, isSuperAdmin, isQuoter,
     adminPermissions,
     jobs, drivers, expenses, vehicles, customClients, vehicleModels,
     broadcast, dataLoaded, notificationsEnabled, requestNotificationPermission
@@ -930,7 +920,7 @@ function LogisticApp() {
                           jobs={jobs} drivers={drivers} vehicles={vehicles} role="admin"
                           onStartChecklist={(j) => { setSelectedJob(j); navigate('/checklist') }}
                           onEditJob={(j) => { setEditingJob(j); setAdminTab('newJob'); }}
-                          onNewJob={(type) => { setEditingJob(null); setAdminTab('newJob'); }}
+                          onNewJob={() => { setEditingJob(null); setAdminTab('newJob'); }}
                           db={db} currentUserEmail={currentUserEmail} showAlert={showAlert} showConfirm={showConfirm} allClientsList={allClientsList}
                           onLoadMore={() => setJobLimit(prev => prev + 20)}
                           syncQueue={syncQueue}
@@ -1017,7 +1007,7 @@ function LogisticApp() {
                         }
                       };
                       reader.readAsDataURL(f);
-                    } catch (err) {
+                    } catch {
                       e.target.value = '';
                       showAlert("❌ Error al leer el documento.");
                     }
@@ -1090,7 +1080,7 @@ function LogisticApp() {
                               }
 
                               showAlert("✅ Documento asignado y cliente notificado por correo.");
-                            } catch (err) {
+                            } catch {
                               showAlert("❌ Error al asignar el documento.");
                             }
                           }} className="flex-[2] bg-blue-600 text-white py-2 px-3 rounded text-xs font-semibold outline-none cursor-pointer text-center appearance-none">
@@ -1177,7 +1167,7 @@ function LogisticApp() {
                     if (selectedJob.id !== 'NEW_QUICK_JOB') {
                       await updateDoc(doc(db, 'transport_jobs', selectedJob.id), { draft: null });
                     }
-                  } catch (e) {
+                  } catch {
                     // Si Firebase lo bloquea porque el trabajo ya se cerró, lo ignoramos en silencio
                   } finally {
                     // ESTO ASEGURA QUE LA PANTALLA SE CIERRE PASE LO QUE PASE
@@ -1274,7 +1264,7 @@ function LogisticApp() {
               } else {
                 showAlert(autoAssign ? "✅ Traslado creado y asignado a ti exitosamente." : "✅ Traslado publicado en la central.");
               }
-            } catch (err) {
+            } catch {
               showAlert("Error al crear la solicitud.");
             }
           }} className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-5 w-full max-w-sm shadow-lg relative max-h-[90vh] overflow-y-auto">
@@ -1517,7 +1507,7 @@ class AppErrorBoundary extends React.Component {
           window.localStorage.removeItem(key);
         }
       });
-    } catch (e) { /* Ignorar errores de almacenamiento */ }
+    } catch { /* Ignorar errores de almacenamiento */ }
 
     try {
       if ('serviceWorker' in navigator) {
@@ -1528,7 +1518,7 @@ class AppErrorBoundary extends React.Component {
         const names = await caches.keys();
         await Promise.all(names.map((n) => caches.delete(n)));
       }
-    } catch (e) { /* Ignorar errores de limpieza PWA */ }
+    } catch { /* Ignorar errores de limpieza PWA */ }
 
     window.location.reload();
   };

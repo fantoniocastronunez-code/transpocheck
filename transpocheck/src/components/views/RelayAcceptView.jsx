@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
-import { Clock, XCircle, CheckCircle, Car, Users, X } from 'lucide-react';
+import { Clock, XCircle, CheckCircle, Car, Users } from 'lucide-react';
 import LicensePlateBadge from '../ui/LicensePlateBadge';
 
 export default function RelayAcceptView({ jobId, db, currentUserEmail, drivers }) {

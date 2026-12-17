@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { collection, addDoc, updateDoc, doc, deleteDoc, getDocs } from 'firebase/firestore';
-import { Camera, Eye, EyeOff, User, Edit2, Trash2, Clock, CheckCircle } from 'lucide-react';
+import { Camera, Eye, EyeOff, User, Trash2, Clock, CheckCircle } from 'lucide-react';
 import { LICENCIAS, resizeImage } from '../../../utils/helpers';
 
 export default function ConfigDrivers({ currentUserEmail, drivers, db, showAlert, showConfirm, setFullScreenDoc, isSuperAdmin }) {
@@ -396,7 +396,7 @@ export default function ConfigDrivers({ currentUserEmail, drivers, db, showAlert
               <div className="flex gap-2 shrink-0 w-full sm:w-auto justify-end mt-2 sm:mt-0 pt-3 sm:pt-0 border-t sm:border-0 border-slate-200 dark:border-slate-700/70">
                  <button type="button" onClick={async () => {
                      try { await updateDoc(doc(db, 'drivers', d.id), { isHidden: !d.isHidden }); }
-                     catch (e) { showAlert("❌ Error al cambiar estado [ERR-DRIVER-HIDE-01]."); }
+                     catch { showAlert("❌ Error al cambiar estado [ERR-DRIVER-HIDE-01]."); }
                  }} className={`p-3 sm:p-2.5 flex-1 sm:flex-none flex items-center justify-center rounded-xl transition-colors shadow-sm ${d.isHidden ? 'bg-green-100 dark:bg-green-900/40 text-green-600 dark:text-green-400 hover:bg-green-200 border border-green-200 dark:border-green-800/50' : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-300 dark:bg-slate-600'}`} title={d.isHidden ? "Restaurar Conductor" : "Ocultar Conductor"}>
                      {d.isHidden ? <Eye className="w-5 h-5"/> : <EyeOff className="w-5 h-5"/>}
                  </button>

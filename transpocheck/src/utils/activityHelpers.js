@@ -4,8 +4,8 @@
 
 import {
   Car, CheckCircle, XCircle, MapPin, Wallet, ArrowUpCircle,
-  ArrowDownCircle, Clock, UserPlus, Truck, Navigation, Fuel,
-  AlertTriangle, FileText, Repeat, Receipt, Flag, Zap
+  ArrowDownCircle, Clock, UserPlus, Truck, Navigation,
+  FileText, Repeat, Flag, Zap
 } from 'lucide-react';
 
 // ══════════════════════════════════════════════════════

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ChevronDown, CheckCircle } from 'lucide-react';
 
 // --- OPTIMIZACIÓN: Funciones movidas fuera del componente para evitar recreación en memoria ---

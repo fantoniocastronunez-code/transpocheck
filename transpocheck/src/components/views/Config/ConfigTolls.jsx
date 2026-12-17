@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { collection, addDoc, updateDoc, doc, deleteDoc, getDocs } from 'firebase/firestore';
 import { Ticket, Edit2, Trash2 } from 'lucide-react';
 
@@ -50,7 +50,7 @@ export default function ConfigTolls({ db, showAlert, showConfirm }) {
             const snap = await getDocs(collection(db, 'tolls'));
             setTollsList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
             e.target.reset();
-         } catch (err) { showAlert("❌ Error al guardar peaje."); }
+         } catch { showAlert("❌ Error al guardar peaje."); }
       }} className="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 space-y-4">
          <div className="flex justify-between items-center">
             <h3 className="font-extrabold flex items-center gap-2 text-slate-800 dark:text-slate-200"><Ticket className="text-emerald-600 dark:text-emerald-400 w-5 h-5"/> {editingToll ? 'Editar Peaje' : 'Nuevo Peaje'}</h3>

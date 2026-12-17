@@ -1,10 +1,10 @@
-import React, { useState, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { 
   collection, addDoc, updateDoc, doc, deleteDoc, deleteField 
 } from 'firebase/firestore';
 import { 
   Car, Plus, Search, Edit2, Trash2, ChevronDown, ChevronUp, 
-  Tag, Filter, Check, X, Layers, AlertCircle, Sparkles, Star 
+  Check, X, Star 
 } from 'lucide-react';
 
 export const VEHICLE_TYPES = [

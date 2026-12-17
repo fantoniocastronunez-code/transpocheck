@@ -165,25 +165,36 @@ export const StepFuel = ({ openCamera }) => {
       )}
 
       {/* Gastos PRT / Trámites */}
-      {job?.tripType === 'revision' && (
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
-          <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
-            Costos del Trámite / PRT
-          </h3>
-          <div className="grid grid-cols-2 gap-3">
-            <CurrencyInput label="Revisión Técnica" placeholder="$0" value={formData.prtCostRevision} onChange={v => setF('prtCostRevision', v)} />
-            <CurrencyInput label="Inspección Visual" placeholder="$0" value={formData.prtCostInspeccion} onChange={v => setF('prtCostInspeccion', v)} />
-            <CurrencyInput label="Frenos" placeholder="$0" value={formData.prtCostFrenos} onChange={v => setF('prtCostFrenos', v)} />
-            <CurrencyInput label="Gases" placeholder="$0" value={formData.prtCostGases} onChange={v => setF('prtCostGases', v)} />
-            <div className="col-span-2">
-              <CurrencyInput label="Rechazo Mecánico" placeholder="$0" value={formData.prtCostRechazoMecanico} onChange={v => setF('prtCostRechazoMecanico', v)} />
+      {job?.tripType === 'revision' && (() => {
+        const planPrices = job?.rtData?.procedurePrices || {};
+        const hasPlanPrices = Object.values(planPrices).some(v => Number(v) > 0);
+        return (
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
+                Costos del Trámite / PRT
+              </h3>
+              {hasPlanPrices && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60">
+                  Pre-cargado de Valores RT (editable)
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <CurrencyInput label="Revisión Técnica" placeholder="$0" value={formData.prtCostRevision} onChange={v => setF('prtCostRevision', v)} />
+              <CurrencyInput label="Inspección Visual" placeholder="$0" value={formData.prtCostInspeccion} onChange={v => setF('prtCostInspeccion', v)} />
+              <CurrencyInput label="Frenos" placeholder="$0" value={formData.prtCostFrenos} onChange={v => setF('prtCostFrenos', v)} />
+              <CurrencyInput label="Gases" placeholder="$0" value={formData.prtCostGases} onChange={v => setF('prtCostGases', v)} />
+              <div className="col-span-2">
+                <CurrencyInput label="Rechazo Mecánico" placeholder="$0" value={formData.prtCostRechazoMecanico} onChange={v => setF('prtCostRechazoMecanico', v)} />
+              </div>
+            </div>
+            <div className="pt-2">
+               <p className="text-xs font-semibold text-slate-500">Total Trámite: <span className="font-mono font-bold text-slate-900 dark:text-slate-100">${((formData.prtCostRevision||0)+(formData.prtCostInspeccion||0)+(formData.prtCostFrenos||0)+(formData.prtCostGases||0)+(formData.prtCostRechazoMecanico||0)).toLocaleString('es-CL')}</span></p>
             </div>
           </div>
-          <div className="pt-2">
-             <p className="text-xs font-semibold text-slate-500">Total Trámite: <span className="font-mono font-bold text-slate-900 dark:text-slate-100">${((formData.prtCostRevision||0)+(formData.prtCostInspeccion||0)+(formData.prtCostFrenos||0)+(formData.prtCostGases||0)+(formData.prtCostRechazoMecanico||0)).toLocaleString('es-CL')}</span></p>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Carga de Combustible */}
       <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">

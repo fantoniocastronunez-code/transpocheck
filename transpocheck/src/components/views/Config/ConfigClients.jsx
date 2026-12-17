@@ -150,7 +150,7 @@ export default function ConfigClients({ customClients, db, showAlert, showConfir
                 
                 const updatePromises = snapJobs.docs.map(jobDoc => {
                     const jobData = jobDoc.data();
-                    let newPrice = 0;
+                    let newPrice;
                     
                     if (jobData.tripType === 'simple') {
                        newPrice = Number(clientPrices.servicio) || 0;
@@ -321,7 +321,7 @@ export default function ConfigClients({ customClients, db, showAlert, showConfir
                     
                     <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 bg-white dark:bg-slate-900 p-3 rounded-xl border border-blue-100 dark:border-blue-800/50">
                        <label className="relative w-16 h-16 shrink-0 rounded-xl border-2 border-dashed border-blue-300 dark:border-blue-700/50 flex items-center justify-center cursor-pointer overflow-hidden bg-slate-50 dark:bg-slate-900 group hover:border-blue-500 transition-colors">
-                          <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const file = e.target.files[0]; if (!file) return; try { const dataUrl = await resizeImage(file, 400, 0.6); setClientLogo(dataUrl); } catch (err) { showAlert("Error procesando logo."); } }} />
+                          <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const file = e.target.files[0]; if (!file) return; try { const dataUrl = await resizeImage(file, 400, 0.6); setClientLogo(dataUrl); } catch { showAlert("Error procesando logo."); } }} />
                           {clientLogo ? <img src={clientLogo} alt="Logo" className="w-full h-full object-contain p-1" /> : <div className="text-center text-blue-400 group-hover:text-blue-600 dark:text-blue-400"><Camera className="w-5 h-5" /></div>}
                        </label>
                        <div className="flex flex-col">

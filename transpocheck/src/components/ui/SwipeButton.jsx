@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Clock, CheckCircle, ArrowRight } from 'lucide-react';
 
 const SwipeButton = ({ onConfirm, text, icon, colorClass = "bg-blue-600", isProcessing = false }) => {
@@ -93,7 +93,7 @@ const SwipeButton = ({ onConfirm, text, icon, colorClass = "bg-blue-600", isProc
     if (buttonRef.current) buttonRef.current.style.transform = `translateX(${maxLeft}px)`;
     if (fillRef.current) fillRef.current.style.width = `${maxLeft + 48}px`;
     
-    if (navigator.vibrate) { try { navigator.vibrate([30, 40, 30]); } catch(e){} }
+    if (navigator.vibrate) { try { navigator.vibrate([30, 40, 30]); } catch { /* ignore */ } }
     onConfirm();
   };
 

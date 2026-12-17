@@ -1,4 +1,3 @@
-import React from 'react';
 import { FileText, X, CheckCircle, Clock } from 'lucide-react';
 import { doc, updateDoc, deleteField } from 'firebase/firestore';
 import { getStorage, ref, uploadString, getDownloadURL } from 'firebase/storage';

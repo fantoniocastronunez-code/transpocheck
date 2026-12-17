@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Camera, CheckCircle, FileText, MapPin, CloudOff, Eye, X } from 'lucide-react';
 import { useChecklist } from '../ChecklistContext';
 import { FormattedMonthInput } from '../../../ui/FormattedMonthInput';

@@ -4,7 +4,7 @@ import { CheckCircle, Clock, FileDown, Navigation, MapPin, X, Search, LogOut, Su
 import LicensePlateBadge from '../ui/LicensePlateBadge';
 import WaitTimerBadge from '../ui/WaitTimerBadge';
 import SignaturePad from '../ui/SignaturePad';
-import { formatDateDisplay, getRtFinalDestination } from '../../utils/helpers';
+import { getRtFinalDestination } from '../../utils/helpers';
 
 export default function TrackingView({ clientName, db, onBack, onLogout, darkMode, setDarkMode }) {
   const [jobs, setJobs] = useState([]);
@@ -20,8 +20,6 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
   // SOLUCIÓN AL ERROR 310: El estado de paginación DEBE ir siempre aquí arriba
   const [historyLimit, setHistoryLimit] = useState(30);
 
-  const [clientRecordId, setClientRecordId] = useState(null);
-  const [currentUserEmail, setCurrentUserEmail] = useState(''); // Extraemos el email 
   const [currentUserName, setCurrentUserName] = useState(''); // NUEVO: Extraemos el nombre
 
   // NUEVO: Helper para el saludo según la hora
@@ -48,7 +46,6 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
 
           const snap = await getDocs(collection(db, 'clients'));
           let foundClient = null;
-          let targetEmail = '';
 
           for (const document of snap.docs) {
             const data = document.data();
@@ -56,7 +53,6 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
 
             const match = emails.find(e => possibleEmails.includes(e));
             if (match) {
-              targetEmail = match;
               foundClient = { id: document.id, ...data, matchedIdx: emails.indexOf(match) };
               break;
             }
@@ -67,14 +63,7 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
           }
 
           if (foundClient) {
-            setClientRecordId(foundClient.id);
             setClientLogo(foundClient.logo || null);
-
-            if (!targetEmail && foundClient.email) {
-              targetEmail = foundClient.email.split(',')[foundClient.matchedIdx || 0].trim().toLowerCase();
-            }
-
-            setCurrentUserEmail(targetEmail);
 
             const rawNames = foundClient.contactName || foundClient.contactPerson || foundClient.contact || '';
             const names = rawNames ? rawNames.split(',').map(n => n.trim()) : [];
@@ -665,7 +654,7 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
                   a.click();
                   window.URL.revokeObjectURL(url);
                   document.body.removeChild(a);
-                } catch (err) {
+                } catch {
                   // Plan B por si el navegador bloquea la descarga directa
                   window.open(fullScreenPhoto, '_blank');
                 }
@@ -894,7 +883,7 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
                   {/* Inspección por zonas si hay daños marcados */}
                   {selectedHistoryJob.checklist?.carDamages && (() => {
                     const damagedZones = Object.entries(selectedHistoryJob.checklist.carDamages)
-                      .filter(([_, d]) => d && d.status && d.status !== 'ok');
+                      .filter(([, d]) => d && d.status && d.status !== 'ok');
                     if (damagedZones.length === 0) return null;
                     return (
                       <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
@@ -1107,7 +1096,7 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
                   <div>
                     <h4 className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-2 border-b border-slate-100 dark:border-slate-800 pb-1">5. Galería Fotográfica</h4>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                      {uniquePhotosList.map(({ key: k, url: v, label }) => {
+                      {uniquePhotosList.map(({ url: v, label }) => {
                         return (
                           <div key={v} className="relative group rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 aspect-square cursor-pointer" onClick={() => setFullScreenPhoto(v)}>
                             <img src={v} alt={label} className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-110" />

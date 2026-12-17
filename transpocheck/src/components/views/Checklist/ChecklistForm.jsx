@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState, useRef } from 'react';
 import { ArrowLeft, Loader2, Save, CheckCircle, Camera } from 'lucide-react';
 import { ChecklistProvider, useChecklist } from './ChecklistContext';
 import InAppCamera from '../../ui/InAppCamera';
@@ -11,18 +11,17 @@ import { StepData } from './steps/StepData';
 import { StepDocs } from './steps/StepDocs';
 import { StepNotes } from './steps/StepNotes';
 import { StepPhotos } from './steps/StepPhotos';
-import { StepFuel } from './steps/StepFuel';
 import { StepSignature } from './steps/StepSignature';
 
-import { doc, updateDoc, setDoc, getDoc, addDoc, collection } from 'firebase/firestore';
+import { doc, updateDoc, setDoc, addDoc, collection } from 'firebase/firestore';
 import { db } from '../../../firebase'; // Ajustar si es necesario
 
 // Este es el componente que realmente usa el contexto
 const ChecklistInner = ({ openCamera }) => {
   const {
-    job, isQuick, isEasyMode, formData, setFormData, step, setStep, isDraftLoaded, setIsDraftLoaded,
+    job, isQuick, isEasyMode, formData, setFormData, step, setStep,
     isSubmitting, setIsSubmitting, processingAction, setProcessingAction,
-    defaultData, matchedVehicle, vehicles, drivers, currentUserEmail, uploadImageToStorage, pushSyncTask,
+    matchedVehicle, vehicles, drivers, currentUserEmail, pushSyncTask,
     showAlert, showConfirm, onCancel, onComplete, syncFilesToStorage, clearLocalDraft, flushDraft,
     saveDraftToIndexedDB
   } = useChecklist();
@@ -46,7 +45,7 @@ const ChecklistInner = ({ openCamera }) => {
   const [uploadProgress, setUploadProgress] = useState({ active: false, current: 0, total: 0, text: '' });
   const [showFinalModal, setShowFinalModal] = useState(false);
   const [isDraggingFuel, setIsDraggingFuel] = useState(false);
-  const svgFuelRef = React.useRef(null);
+  const svgFuelRef = useRef(null);
 
   const updateFuelFromEvent = (e) => {
     if (!svgFuelRef.current) return;
@@ -329,7 +328,7 @@ const ChecklistInner = ({ openCamera }) => {
             }
           }
           updates['draft.formData'] = draftDataForFirestore;
-          try { await updateDoc(doc(db, 'transport_jobs', job.id), updates); } catch (e) { }
+          try { await updateDoc(doc(db, 'transport_jobs', job.id), updates); } catch { /* Ignorar error no crítico de draft */ }
 
           // Subir fotos
           const finalData = await syncFilesToStorage(formDataWithLocation, setProgress);
@@ -337,6 +336,11 @@ const ChecklistInner = ({ openCamera }) => {
           const finalJobUpdates = {
             checklist: finalData, status: 'completed', completedAt: Date.now(), draft: null
           };
+          if (job.tripType === 'revision' && finalData.rtStatus === 'rechazado') {
+            finalJobUpdates.prt_result = 'rechazado';
+            finalJobUpdates.prt_reason = finalData.rtRejectReason || '';
+            finalJobUpdates.prtRejectedAt = job?.prtRejectedAt || finalData.prtFinishTime || Date.now();
+          }
           if (job.tripType === 'revision' && finalData.rtReturnOption) {
             const effectiveFinal = (finalData.rtReturnOption === 'other' || finalData.rtReturnOption === 'destination') ? (finalData.rtReturnDestination || '') : job.origin;
             const prtPart = (job.destination || '').includes('->') ? job.destination.split('->')[0].trim() : (job.destination?.trim() || 'PRT');

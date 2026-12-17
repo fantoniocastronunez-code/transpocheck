@@ -1,4 +1,3 @@
-import React from 'react';
 import { X, FileDown, ZoomIn, ZoomOut } from 'lucide-react';
 import { TransformWrapper, TransformComponent } from "react-zoom-pan-pinch";
 
@@ -26,7 +25,7 @@ export default function FullScreenPhotoModal({
                a.click();
                window.URL.revokeObjectURL(url);
                document.body.removeChild(a);
-             } catch (err) {
+             } catch {
                window.open(fullScreenPhoto, '_blank');
              }
            }} 
@@ -59,7 +58,7 @@ export default function FullScreenPhotoModal({
             panning={{ disabled: false }}
          >
             {({ zoomIn, zoomOut, resetTransform }) => (
-               <React.Fragment>
+               <>
                   <TransformComponent 
                      wrapperStyle={{ width: "100%", height: "100%" }}
                      contentStyle={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}
@@ -80,7 +79,7 @@ export default function FullScreenPhotoModal({
                      <div className="w-px h-6 bg-slate-700 mx-0.5"></div>
                      <button onClick={() => zoomIn()} className="p-2 text-white hover:bg-slate-800 rounded transition-colors" title="Acercar"><ZoomIn className="w-4 h-4"/></button>
                   </div>
-               </React.Fragment>
+               </>
             )}
          </TransformWrapper>
        </div>

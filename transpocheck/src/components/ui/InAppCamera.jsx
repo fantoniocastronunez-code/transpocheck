@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, X, CheckCircle, RefreshCw, Edit3, AlertCircle, AlertTriangle, Loader2 } from 'lucide-react';
 import { safeStorageSet } from '../../utils/helpers';
@@ -56,7 +56,6 @@ const canvasToJpegFile = (canvas, filename, quality = 0.9) =>
 export default function InAppCamera({ isOpen, onClose, onCapture, title, enableAnnotation = false }) {
   const platformConfig = getPlatformConfig();
   const [stream, setStream] = useState(null);
-  const [devices, setDevices] = useState([]);
   const [currentDeviceId, setCurrentDeviceId] = useState(null);
   const [landscapeAngle, setLandscapeAngle] = useState(0);
   const [digitalZoom, setDigitalZoom] = useState(1);
@@ -166,9 +165,8 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
         return;
       }
 
-      const { main, ultra, tele, cameras } = classifyCameras(devs, activeDeviceId);
+      const { main, ultra, tele } = classifyCameras(devs, activeDeviceId);
 
-      setDevices(cameras);
       mainCameraRef.current = main;
       ultraCameraRef.current = ultra;
       teleCameraRef.current = tele;
@@ -513,7 +511,6 @@ export default function InAppCamera({ isOpen, onClose, onCapture, title, enableA
       sessionIdRef.current += 1;
       stopActiveTracks();
       setStream(null);
-      setDevices([]);
       currentDeviceIdRef.current = null;
       setCurrentDeviceId(null);
       setLandscapeAngle(0);

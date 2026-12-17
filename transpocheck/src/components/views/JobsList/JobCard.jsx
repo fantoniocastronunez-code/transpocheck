@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CloudUpload, Receipt, MessageSquare, Phone, Camera, User } from 'lucide-react';
-import { copyTextToClipboard } from '../../../utils/helpers';
+import { copyTextToClipboard, getPrtRejectionTimestamp, getLatestPrtRejectionForVehicle, getPrtDeadlineInfo, getPrtDeadlineBadgeClass, isPrtJobRejected } from '../../../utils/helpers';
 
 const renderVehicle = (vType, wheelClass, wheelFill, isChassisCab) => {
   const type = (vType || '').toLowerCase();
@@ -389,7 +389,7 @@ const StatusAnimation = ({ type, vehicleType, isChassisCab, origin, destination,
 export default function JobCard({ j, ...props }) {
   const [showDetails, setShowDetails] = useState(false);
   const [showDocsModal, setShowDocsModal] = useState(false);
-  const { jobs, drivers, analyzeJobStatus, getJobIdentifier, vehicles, menuOpenId, setMenuOpenId, isAdminView, isEasyMode, onEasyUpload, onEditJob, currentUserEmail, setRelayPromptJob, setForceCloseJob, db, updateDoc, deleteField, doc, showAlert, showConfirm, setJobToFail, latestVehiclePhotos, setFullScreenPhoto, role, processingId, setProcessingId, handleApproveRequest, handleRejectRequest, handleApprovePhotoOverride, handleAcceptJob, setTrackingJobId, setGuideUploadJob, setGuideLink, setGuideFileBase64, updatePhase, setPickupPromptJob, setArrivalPromptJob, setArrivalMileage, setArrivalPhoto, setPrtApproveType, setPrtReturnOpt, setPrtReturnDest, setPrtApprovePromptJob, setPrtPromptJob, onStartChecklist, handleUndoPhase, getRtFinalDestination, LicensePlateBadge, VinPlateBadge, WaitTimerBadge, SwipeButton, AlertCircle, Edit2, MoreVertical, Navigation, Share2, Users, CheckCircle, Truck, X, XCircle, Clock, Car, MapPin, FileText, RefreshCw, Search, syncQueue, setExpenseModalJob, Copy, cpyWapp } = props;
+  const { jobs, drivers, analyzeJobStatus, getJobIdentifier, vehicles, menuOpenId, setMenuOpenId, isAdminView, isEasyMode, onEasyUpload, onEditJob, currentUserEmail, setRelayPromptJob, setForceCloseJob, db, updateDoc, deleteField, doc, showAlert, showConfirm, setJobToFail, latestVehiclePhotos, setFullScreenPhoto, role, processingId, handleApproveRequest, handleRejectRequest, handleApprovePhotoOverride, handleAcceptJob, setGuideUploadJob, setGuideLink, setGuideFileBase64, updatePhase, setPickupPromptJob, setArrivalPromptJob, setArrivalMileage, setArrivalPhoto, setPrtApproveType, setPrtReturnOpt, setPrtReturnDest, setPrtApprovePromptJob, setPrtPromptJob, onStartChecklist, handleUndoPhase, getRtFinalDestination, LicensePlateBadge, VinPlateBadge, WaitTimerBadge, SwipeButton, AlertCircle, Edit2, MoreVertical, Navigation, Share2, Users, CheckCircle, Truck, X, XCircle, Clock, Car, MapPin, FileText, RefreshCw, Search, syncQueue, setExpenseModalJob, Copy, cpyWapp } = props;
   const { isRequested, isPending, isAccepted, isPendingGuide, step2Done, step3Done, step4Done } = analyzeJobStatus(j);
 
   const ident = getJobIdentifier(j);
@@ -397,6 +397,17 @@ export default function JobCard({ j, ...props }) {
   // ESTADO DE SUBIDA EN SEGUNDO PLANO (COLA DE SUBIDAS)
   const activeSyncTask = syncQueue?.find(t => t.jobId === j.id && t.status === 'syncing');
   const isUploading = Boolean(activeSyncTask);
+
+  const rtDeadlineInfo = (() => {
+    if (j.tripType !== 'revision') return null;
+    let rejectionTs = null;
+    if (j.rtData?.isRejection) {
+      rejectionTs = getPrtRejectionTimestamp(j) || getLatestPrtRejectionForVehicle(jobs, { plate: j.plate, vin: j.vin, excludeJobId: j.id })?.rejectionAt;
+    } else if (isPrtJobRejected(j)) {
+      rejectionTs = getPrtRejectionTimestamp(j);
+    }
+    return rejectionTs ? getPrtDeadlineInfo(rejectionTs) : null;
+  })();
 
   // Motor de Alertas y Fotos de Documentos del Vehículo
   let expiringDocs = [];
@@ -481,7 +492,7 @@ export default function JobCard({ j, ...props }) {
         if (!isNaN(dObj.getTime())) {
           dateStr = dObj.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: '2-digit' });
         }
-      } catch (e) {
+      } catch {
         dateStr = '';
       }
     }
@@ -609,6 +620,11 @@ export default function JobCard({ j, ...props }) {
             {j.tripType === 'revision' && j.rtData?.isRejection && (
               <p className="truncate font-bold uppercase text-red-700 dark:text-red-400">
                 POR RECHAZO: {j.rtData.rejectionType === 'mecanico' ? 'MECÁNICO' : 'VISUAL'}{j.rtData.rejectionReason ? ` (${j.rtData.rejectionReason})` : ''}
+              </p>
+            )}
+            {rtDeadlineInfo && (
+              <p className="truncate font-bold uppercase text-[11px]">
+                {rtDeadlineInfo.label}
               </p>
             )}
           </div>
@@ -779,7 +795,7 @@ export default function JobCard({ j, ...props }) {
                   {isAdminView && j.fleetGroup && (
                     <button onClick={() => {
                       showConfirm("¿Quitar este vehículo del grupo de flota?", async () => {
-                        try { await updateDoc(doc(db, 'transport_jobs', j.id), { fleetGroup: deleteField() }); setMenuOpenId(null); showAlert("Vehículo removido de la flota."); } catch (e) { showAlert("Error al desagrupar."); }
+                        try { await updateDoc(doc(db, 'transport_jobs', j.id), { fleetGroup: deleteField() }); setMenuOpenId(null); showAlert("Vehículo removido de la flota."); } catch { showAlert("Error al desagrupar."); }
                       });
                     }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300">
                       <Truck className="w-4 h-4" /> Quitar de Flota
@@ -787,7 +803,7 @@ export default function JobCard({ j, ...props }) {
                   )}
 
                   {isAccepted && (!j.phase || j.phase === 'claimed' || j.phase === 'arrived_pickup') && (isAdminView || j.acceptedByEmail === currentUserEmail) && (
-                    <button onClick={() => { showConfirm("¿Deseas cancelar la aceptación?", async () => { try { await updateDoc(doc(db, 'transport_jobs', j.id), { status: 'pending', acceptedByEmail: deleteField(), phase: deleteField(), liveLocation: deleteField(), arrivedPickupAt: deleteField(), waitTimeMinutes: deleteField() }); setMenuOpenId(null); showAlert("✅ Traslado liberado."); } catch (err) { showAlert("Error al liberar."); } }); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 text-amber-600 dark:text-amber-400 hover:bg-slate-50 dark:hover:bg-slate-800">
+                    <button onClick={() => { showConfirm("¿Deseas cancelar la aceptación?", async () => { try { await updateDoc(doc(db, 'transport_jobs', j.id), { status: 'pending', acceptedByEmail: deleteField(), phase: deleteField(), liveLocation: deleteField(), arrivedPickupAt: deleteField(), waitTimeMinutes: deleteField() }); setMenuOpenId(null); showAlert("✅ Traslado liberado."); } catch { showAlert("Error al liberar."); } }); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 text-amber-600 dark:text-amber-400 hover:bg-slate-50 dark:hover:bg-slate-800">
                       <X className="w-4 h-4" /> Cancelar Aceptación (Soltar)
                     </button>
                   )}
@@ -893,6 +909,14 @@ export default function JobCard({ j, ...props }) {
                 <div className="relative inline-block bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 px-2.5 py-0.5 rounded">
                   <p className="text-[10px] font-bold text-red-700 dark:text-red-400 uppercase tracking-wider">
                     POR RECHAZO: {j.rtData.rejectionType === 'mecanico' ? 'MECÁNICO' : 'VISUAL'}{j.rtData.rejectionReason ? ` · ${j.rtData.rejectionReason}` : ''}
+                  </p>
+                </div>
+              )}
+              {rtDeadlineInfo && (
+                <div className={`relative inline-flex items-center gap-1 border px-2.5 py-0.5 rounded ${getPrtDeadlineBadgeClass(rtDeadlineInfo.status)}`}>
+                  <Clock className="w-3 h-3 shrink-0" />
+                  <p className="text-[10px] font-bold uppercase tracking-wider">
+                    {rtDeadlineInfo.label}
                   </p>
                 </div>
               )}
@@ -1094,7 +1118,7 @@ export default function JobCard({ j, ...props }) {
                   arrivedPickupAt: deleteField()
                 });
                 showAlert("✅ Tiempo de espera cancelado.");
-              } catch (e) { showAlert("Error al cancelar."); }
+              } catch { showAlert("Error al cancelar."); }
             });
           }} className="bg-red-50 dark:bg-red-950/30 hover:bg-red-100 text-red-600 dark:text-red-400 p-2.5 rounded-md border border-red-200 dark:border-red-900/50 transition-colors flex items-center justify-center shrink-0" title="Cancelar Timer">
             <XCircle className="w-4 h-4" />
@@ -1225,7 +1249,6 @@ export default function JobCard({ j, ...props }) {
                     {(!j.phase || j.phase === 'claimed') && <SwipeButton key={`btn-pickup-${j.id}`} onConfirm={() => updatePhase(j, 'arrived_pickup', { arrivedPickupAt: Date.now() })} text={j.tripType === 'simple' ? "Desliza: Llegué al lugar" : "Desliza: Llegué a retirar"} icon={<MapPin className="w-4 h-4" />} colorClass="bg-amber-600" isProcessing={processingId === `${j.id}-arrived_pickup`} />}
 
                     {j.phase === 'arrived_pickup' && <SwipeButton key={`btn-power-${j.id}`} onConfirm={() => {
-                      const waitMins = j.arrivedPickupAt ? Math.floor((Date.now() - j.arrivedPickupAt) / 60000) : 0;
                       setPickupPromptJob(j);
                     }} text={j.tripType === 'simple' ? "Desliza: Iniciar Trabajo" : "Desliza: Vehículo en mi poder"} icon={j.tripType === 'simple' ? <Clock className="w-4 h-4" /> : <Car className="w-4 h-4" />} colorClass="bg-blue-600" isProcessing={processingId === `${j.id}-picked_up`} />}
 

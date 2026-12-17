@@ -1,4 +1,3 @@
-import React from 'react';
 import { Search, X, Camera, CheckCircle } from 'lucide-react';
 import { useChecklist } from '../ChecklistContext';
 

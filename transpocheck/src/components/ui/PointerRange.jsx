@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 
 /**
  * Reemplazo táctil de <input type="range"> SIN elemento <input>.
@@ -41,7 +41,7 @@ export default function PointerRange({
       active.blur();
     }
     draggingRef.current = true;
-    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) { /* noop */ }
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
     updateFromX(e.clientX);
   };
 
@@ -51,7 +51,7 @@ export default function PointerRange({
 
   const stopDragging = (e) => {
     draggingRef.current = false;
-    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch (_) { /* noop */ }
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* noop */ }
   };
 
   const handleKeyDown = (e) => {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { X, Camera, Bug, Megaphone, Smartphone } from 'lucide-react';
 import InAppCamera from './InAppCamera';
 
@@ -99,7 +99,7 @@ export const DevMenu = () => {
           title={cameraConfig.title}
           enableAnnotation={false}
           onClose={() => setCameraConfig({ isOpen: false, title: '' })}
-          onCapture={(file) => {
+          onCapture={() => {
             setCameraConfig({ isOpen: false, title: '' });
             alert("Foto tomada con éxito (Prueba)");
           }}

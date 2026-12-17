@@ -81,7 +81,7 @@ export const scanStorageMetrics = async (db, storage, onProgress = () => {}) => 
       try {
         const meta = await getMetadata(itemRef);
         return meta.size || 0;
-      } catch (e) {
+      } catch {
         return 180 * 1024; // Estimación ~180KB en caso de excepción
       }
     };
@@ -169,7 +169,7 @@ export const scanStorageMetrics = async (db, storage, onProgress = () => {}) => 
 /**
  * Escanea y elimina fotos huérfanas de Storage, protegiendo documentos de vehículos.
  */
-export const purgeOrphanStoragePhotos = async (db, storage, vehicles = [], onProgress = () => {}) => {
+export const purgeOrphanStoragePhotos = async (db, storage, onProgress = () => {}) => {
   try {
     onProgress('Consultando traslados activos en Firestore...');
     const jobsSnap = await getDocs(collection(db, 'transport_jobs'));
@@ -189,7 +189,7 @@ export const purgeOrphanStoragePhotos = async (db, storage, vehicles = [], onPro
       try {
         const meta = await getMetadata(itemRef);
         return meta.size || 0;
-      } catch (e) {
+      } catch {
         return 0;
       }
     };
@@ -242,7 +242,7 @@ export const purgeOrphanStoragePhotos = async (db, storage, vehicles = [], onPro
           await deleteObject(itemRef);
           deletedCount++;
           bytesFreed += sz;
-        } catch (e) { /* ignorar */ }
+        } catch { /* ignorar */ }
       }
     }
 

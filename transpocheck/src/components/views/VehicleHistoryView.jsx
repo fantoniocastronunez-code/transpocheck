@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { collection, query, where, getDocs } from 'firebase/firestore';
-import { Search, ShieldCheck, Calendar, User, MapPin, Camera, X, AlertTriangle, FileText, Clock, Activity, CheckSquare, Check, Wrench } from 'lucide-react';
+import { Search, ShieldCheck, User, MapPin, Camera, X, AlertTriangle, FileText, Clock, Activity, CheckSquare, Check, Wrench } from 'lucide-react';
 import LicensePlateBadge from '../ui/LicensePlateBadge';
 import VehicleShapeIcon from '../ui/VehicleShapeIcon';
+import { getLatestPrtRejectionForVehicle, getPrtRejectionTimestamp, getPrtDeadlineInfo, getPrtDeadlineBadgeClass, isPrtJobRejected } from '../../utils/helpers';
 
 export default function VehicleHistoryView({ db, showAlert }) {
   const [searchTerm, setSearchTerm] = useState('');
@@ -59,7 +60,7 @@ export default function VehicleHistoryView({ db, showAlert }) {
     if (!photos && !docsPhotos) return <p className="text-xs text-slate-400 font-bold italic mt-2">Sin registro fotográfico.</p>;
     
     // Filtrar solo las fotos que realmente se subieron y tienen una URL
-    const validPhotos = Object.entries(combinedPhotos).filter(([k, v]) => v && typeof v === 'string' && v.startsWith('http'));
+    const validPhotos = Object.entries(combinedPhotos).filter(([, v]) => v && typeof v === 'string' && v.startsWith('http'));
     
     if (validPhotos.length === 0) return <p className="text-xs text-slate-400 font-bold italic mt-2">Sin registro fotográfico.</p>;
 
@@ -137,6 +138,31 @@ export default function VehicleHistoryView({ db, showAlert }) {
 
       {results.length > 0 && (
         <div className="space-y-6">
+          {/* ALERTA DE PLAZO 15 DÍAS PRT SI EL ÚLTIMO TRÁMITE FUE RECHAZADO */}
+          {(() => {
+            const latestRej = getLatestPrtRejectionForVehicle(results, { plate: results[0]?.plate, vin: results[0]?.vin });
+            if (!latestRej || latestRej.resolvedByJob) return null;
+            const deadline = getPrtDeadlineInfo(latestRej.rejectionAt);
+            if (!deadline) return null;
+            const rejMotivo = latestRej.job?.checklist?.rtRejectReason || latestRej.job?.prt_reason || latestRej.job?.failedReason;
+            return (
+              <div className={`p-4 rounded-xl border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${getPrtDeadlineBadgeClass(deadline.status)}`}>
+                <div className="space-y-1">
+                  <p className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 shrink-0" /> Control de Plazo PRT (15 Días tras Rechazo)
+                  </p>
+                  <p className="text-sm font-bold">{deadline.label}</p>
+                  {rejMotivo && (
+                    <p className="text-xs font-semibold opacity-90">Motivo registrado: {rejMotivo}</p>
+                  )}
+                </div>
+                <div className="text-xs font-mono font-bold bg-white/70 dark:bg-slate-900/70 px-3 py-2 rounded-lg border border-current/20 shrink-0">
+                  <div>Rechazo: {deadline.rejectionDateStr}</div>
+                  <div>Vence: {deadline.deadlineDateStr}</div>
+                </div>
+              </div>
+            );
+          })()}
           
           {/* MAPA DE CALOR HISTÓRICO */}
           {(() => {
@@ -237,6 +263,20 @@ export default function VehicleHistoryView({ db, showAlert }) {
 
                     {/* Cuerpo del Peritaje */}
                     <div className="p-4 sm:p-5 space-y-5">
+                      {job.tripType === 'revision' && (job.rtData?.isRejection || isPrtJobRejected(job)) && (() => {
+                        const rejTs = getPrtRejectionTimestamp(job);
+                        const dl = rejTs ? getPrtDeadlineInfo(rejTs) : null;
+                        return (
+                          <div className={`p-3 rounded-xl border text-xs font-bold flex flex-wrap items-center justify-between gap-2 ${dl ? getPrtDeadlineBadgeClass(dl.status) : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800/60 text-red-700 dark:text-red-300'}`}>
+                            <span>
+                              {job.rtData?.isRejection
+                                ? `Va por rechazo: ${job.rtData.rejectionType === 'mecanico' ? 'Mecánico' : 'Visual'}${job.rtData.rejectionReason ? ` (${job.rtData.rejectionReason})` : ''}`
+                                : `Rechazo en PRT${(job.checklist?.rtRejectReason || job.prt_reason) ? `: ${job.checklist?.rtRejectReason || job.prt_reason}` : ''}`}
+                            </span>
+                            {dl && <span className="font-mono">{dl.label}</span>}
+                          </div>
+                        );
+                      })()}
                       
                       {/* Observaciones (Lo más importante para siniestros) */}
                       <div>

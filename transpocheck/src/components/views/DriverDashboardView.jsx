@@ -1,12 +1,11 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { 
-  Trophy, Car, Wallet, Clock, ChevronRight, FileText, 
-  CheckCircle, Star, Navigation, TrendingUp, Shield, 
-  AlertTriangle, MapPin, Zap, Award, Route, Fuel, User
+  Car, Wallet, Clock, FileText, 
+  CheckCircle, Navigation, TrendingUp, Shield, 
+  AlertTriangle, MapPin, Zap, User
 } from 'lucide-react';
 import { formatMoney, getAssignableDrivers } from '../../utils/helpers';
-import LicensePlateBadge from '../ui/LicensePlateBadge';
 import { getMonthKey } from '../../utils/statsSync';
 
 const MONTH_NAMES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -20,7 +19,7 @@ const parseDist = (str) => {
   return parseFloat(s) || 0;
 };
 
-export default function DriverDashboardView({ myDriver, jobs = [], expenses = [], drivers = [], currentUserEmail, db }) {
+export default function DriverDashboardView({ myDriver, jobs = [], drivers = [], currentUserEmail, db }) {
   const now = new Date();
   const currentMonthName = MONTH_NAMES[now.getMonth()];
   const currentYear = now.getFullYear();
@@ -163,14 +162,6 @@ export default function DriverDashboardView({ myDriver, jobs = [], expenses = []
 
   // --- CÁLCULO DE BARRA MÁS GRANDE (para escala relativa) ---
   const maxBreakdown = Math.max(stats.breakdown.traslados, stats.breakdown.prt, stats.breakdown.servicios, stats.breakdown.viajes, 1);
-
-  // --- RANKING MEDAL ---
-  const getRankIcon = (pos) => {
-    if (pos === 1) return '#1';
-    if (pos === 2) return '#2';
-    if (pos === 3) return '#3';
-    return `#${pos}`;
-  };
 
   return (
     <main className="max-w-2xl mx-auto p-4 pt-20 sm:pt-24 pb-32 animate-in fade-in duration-500 overflow-x-hidden w-full">

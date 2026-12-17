@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { updateDoc, doc, addDoc, collection, getDocs, query, where, increment } from 'firebase/firestore';
-import { X, User, CheckCircle, Plus, AlertCircle, FileText, Loader2, Camera, Star } from 'lucide-react';
+import { X, CheckCircle, Plus, AlertCircle, Star, Clock } from 'lucide-react';
 import CustomClientSelector from '../ui/CustomClientSelector';
-import { safeStorageSetJson, getAssignableDrivers, formatMoney } from '../../utils/helpers';
+import { safeStorageSetJson, getAssignableDrivers, formatMoney, getLatestPrtRejectionForVehicle, getPrtDeadlineInfo, getPrtDeadlineBadgeClass, toLocalYmd } from '../../utils/helpers';
 import Tesseract from 'tesseract.js';
 import * as pdfjsLib from 'pdfjs-dist';
 import InAppCamera from '../ui/InAppCamera';
@@ -14,8 +14,6 @@ import pdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
 export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, vehicles, vehicleModels = [], drivers, jobs = [], db, showAlert, onSuccess, pushSyncTask, myDriver, user }) {
-  const [isOcrProcessing, setIsOcrProcessing] = useState(false);
-  const [currentStep, setCurrentStep] = useState(1);
   
   // NUEVO: Leer borrador silencioso (Solo se usa si NO estamos editando un trabajo existente)
   const getDraft = () => {
@@ -23,7 +21,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
     try {
       const draft = localStorage.getItem('app_newJobDraft');
       return draft ? JSON.parse(draft) : null;
-    } catch(e) { return null; }
+    } catch { return null; }
   };
   const draft = getDraft();
 
@@ -111,6 +109,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
   const [revIsRejection, setRevIsRejection] = useState(jobToEdit?.rtData?.isRejection ?? (draft?.revIsRejection || false));
   const [revRejectionType, setRevRejectionType] = useState(jobToEdit?.rtData?.rejectionType || (draft?.revRejectionType || ''));
   const [revRejectionReason, setRevRejectionReason] = useState(jobToEdit?.rtData?.rejectionReason || (draft?.revRejectionReason || ''));
+  const [revRejectionDate, setRevRejectionDate] = useState(jobToEdit?.rtData?.originalRejectionDate || (draft?.revRejectionDate || ''));
   const [selectedDriversUI, setSelectedDriversUI] = useState(() => jobToEdit?.assignedEmails ? getAssignableDrivers(drivers).filter(d => jobToEdit.assignedEmails.includes(d.email)).map(d => d.id) : (draft?.selectedDriversUI || []));
   const [spotDriverEmail, setSpotDriverEmail] = useState(jobToEdit?.spotDriverEmail || (draft?.spotDriverEmail || '')); // NUEVO: Correo conductor externo
   
@@ -128,12 +127,12 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
         selectedClient, manualClient, isPintura, qtyPintura, isGrabado, qtyGrabado, associatedJobId,
         brand, model, plate, vin, multiVehicles, tripType, vehicleType, isUrgent, isChassisCab,
         revType, revModalidad, revA_gases, revA_revision, revA_inspeccion, revA_frenos, revB_tipo, revB_frenos, revB_motivo,
-        revIsRejection, revRejectionType, revRejectionReason,
+        revIsRejection, revRejectionType, revRejectionReason, revRejectionDate,
         selectedDriversUI, spotDriverEmail, operationMode, description, waypoints
       };
       safeStorageSetJson('app_newJobDraft', currentDraft);
     }
-  }, [selectedClient, manualClient, isPintura, qtyPintura, isGrabado, qtyGrabado, associatedJobId, brand, model, plate, vin, multiVehicles, tripType, vehicleType, isUrgent, revType, revModalidad, revA_gases, revA_revision, revA_inspeccion, revA_frenos, revB_tipo, revB_frenos, revB_motivo, revIsRejection, revRejectionType, revRejectionReason, selectedDriversUI, spotDriverEmail, operationMode, description, waypoints, jobToEdit]);
+  }, [selectedClient, manualClient, isPintura, qtyPintura, isGrabado, qtyGrabado, associatedJobId, brand, model, plate, vin, multiVehicles, tripType, vehicleType, isUrgent, isChassisCab, revType, revModalidad, revA_gases, revA_revision, revA_inspeccion, revA_frenos, revB_tipo, revB_frenos, revB_motivo, revIsRejection, revRejectionType, revRejectionReason, revRejectionDate, selectedDriversUI, spotDriverEmail, operationMode, description, waypoints, jobToEdit]);
 
   // --- NUEVO: Memoria Muscular Profunda para Tipo de Vehículo ---
   useEffect(() => {
@@ -275,7 +274,6 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
     const file = fileOrEvent.target ? fileOrEvent.target.files[0] : fileOrEvent;
     if (!file) return;
 
-    setIsOcrProcessing(true);
     showAlert("⏳ Analizando documento... Esto puede tomar unos segundos.");
 
     try {
@@ -356,7 +354,6 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
       console.error("Error Leyendo Documento:", err);
       showAlert(`❌ Hubo un error procesando el archivo: ${err.message || 'Intente nuevamente'}`);
     } finally {
-      setIsOcrProcessing(false);
       if (fileOrEvent && fileOrEvent.target) fileOrEvent.target.value = null; // Limpiar el input
     }
   };
@@ -435,6 +432,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
       isRejection: revIsRejection,
       rejectionType: revIsRejection ? revRejectionType : null,
       rejectionReason: cleanRejectionReason || null,
+      originalRejectionDate: revIsRejection && effectiveRejectionDateYmd ? effectiveRejectionDateYmd : null,
       gases: isRevGases,
       revision: isRevRevision,
       inspeccion: isRevInspeccion,
@@ -543,7 +541,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
                 destUsageCount: 0,
                 lastUsedAt: Date.now()
              });
-          } catch(e){}
+          } catch { /* ignore */ }
        }
     }
 
@@ -579,7 +577,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
                 destUsageCount: 1,
                 lastUsedAt: Date.now()
              });
-          } catch(e){}
+          } catch { /* ignore */ }
        }
     }
 
@@ -785,7 +783,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
           await deleteDoc(doc(db, 'directory', dirItem.id));
           setDirectoryList(prev => prev.filter(d => d.id !== dirItem.id));
           showAlert(`✅ "${optName}" eliminado del directorio.`);
-       } catch (e) {
+       } catch {
           showAlert("❌ Error al eliminar el destino.");
        }
     } else {
@@ -807,7 +805,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
           await deleteDoc(doc(db, 'vehicle_models', vm.id));
        }
        showAlert(`✅ Marca "${optName}" eliminada de las sugerencias.`);
-    } catch(e) {
+    } catch {
        showAlert("❌ [ERR-DEL-BRAND-01] Error al eliminar la marca.");
     }
   };
@@ -826,7 +824,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
           await deleteDoc(doc(db, 'vehicle_models', vm.id));
        }
        showAlert(`✅ Modelo "${optName}" eliminado de las sugerencias.`);
-    } catch(e) {
+    } catch {
        showAlert("❌ [ERR-DEL-MODEL-01] Error al eliminar el modelo.");
     }
   };
@@ -928,6 +926,19 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
       destinationOptions: sortByUsage(destFreq, 'destUsageCount')
     };
   }, [directoryList, allClientsList, jobs, activeJobsList]);
+
+  const detectedPrevRejection = useMemo(() => {
+    if (operationMode !== 'traslado' || tripType !== 'revision') return null;
+    const rej = getLatestPrtRejectionForVehicle(jobs, { plate, vin, excludeJobId: jobToEdit?.id });
+    if (!rej || rej.resolvedByJob) return null;
+    return rej;
+  }, [operationMode, tripType, jobs, plate, vin, jobToEdit?.id]);
+
+  const effectiveRejectionDateYmd = revRejectionDate || (detectedPrevRejection?.rejectionAt ? toLocalYmd(detectedPrevRejection.rejectionAt) : '');
+  const rejectionDeadlinePreview = useMemo(() => {
+    if (!revIsRejection || !effectiveRejectionDateYmd) return null;
+    return getPrtDeadlineInfo(effectiveRejectionDateYmd);
+  }, [revIsRejection, effectiveRejectionDateYmd]);
 
   const selectedPrtObj = useMemo(() => {
     const target = (prtSelected || '').trim().toLowerCase();
@@ -1117,20 +1128,47 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
                                        );
                                     })}
                                  </div>
-                                 <div className="space-y-1 pt-1">
-                                    <label htmlFor="rt-rejection-reason" className="text-[11px] font-bold text-slate-700 dark:text-slate-300 ml-1 block">
-                                       Detalle de la razón <span className="text-slate-400 font-normal">(Opcional)</span>
-                                    </label>
-                                    <input
-                                       id="rt-rejection-reason"
-                                       name="revRejectionReason"
-                                       type="text"
-                                       value={revRejectionReason}
-                                       onChange={e => setRevRejectionReason(e.target.value)}
-                                       placeholder="Ej: Luces, frenos, gases, neumáticos..."
-                                       className="w-full min-h-[48px] bg-white dark:bg-slate-900 border border-red-200 dark:border-red-800/60 p-3 rounded-xl outline-none focus:border-red-500 focus-visible:ring-2 focus-visible:ring-red-500/30 font-semibold text-sm text-slate-700 dark:text-slate-200 transition-colors"
-                                    />
+                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                                    <div className="space-y-1">
+                                       <label htmlFor="rt-rejection-reason" className="text-[11px] font-bold text-slate-700 dark:text-slate-300 ml-1 block">
+                                          Detalle de la razón <span className="text-slate-400 font-normal">(Opcional)</span>
+                                       </label>
+                                       <input
+                                          id="rt-rejection-reason"
+                                          name="revRejectionReason"
+                                          type="text"
+                                          value={revRejectionReason}
+                                          onChange={e => setRevRejectionReason(e.target.value)}
+                                          placeholder="Ej: Luces, frenos, gases, neumáticos..."
+                                          className="w-full min-h-[48px] bg-white dark:bg-slate-900 border border-red-200 dark:border-red-800/60 p-3 rounded-xl outline-none focus:border-red-500 focus-visible:ring-2 focus-visible:ring-red-500/30 font-semibold text-sm text-slate-700 dark:text-slate-200 transition-colors"
+                                       />
+                                    </div>
+                                    <div className="space-y-1">
+                                       <label htmlFor="rt-rejection-date" className="text-[11px] font-bold text-slate-700 dark:text-slate-300 ml-1 block">
+                                          Fecha del rechazo <span className="text-slate-400 font-normal">(Plazo 15 días)</span>
+                                       </label>
+                                       <input
+                                          id="rt-rejection-date"
+                                          name="revRejectionDate"
+                                          type="date"
+                                          max={todayStr}
+                                          value={effectiveRejectionDateYmd}
+                                          onChange={e => setRevRejectionDate(e.target.value)}
+                                          className="w-full min-h-[48px] bg-white dark:bg-slate-900 border border-red-200 dark:border-red-800/60 p-3 rounded-xl outline-none focus:border-red-500 focus-visible:ring-2 focus-visible:ring-red-500/30 font-semibold text-sm text-slate-700 dark:text-slate-200 transition-colors"
+                                       />
+                                    </div>
                                  </div>
+                                 {rejectionDeadlinePreview && (
+                                    <div className={`px-3 py-2 rounded-lg border text-xs font-bold flex items-center justify-between gap-2 flex-wrap ${getPrtDeadlineBadgeClass(rejectionDeadlinePreview.status)}`}>
+                                       <span className="flex items-center gap-1.5">
+                                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                                          {rejectionDeadlinePreview.label}
+                                       </span>
+                                       <span className="font-mono text-[11px]">
+                                          Rechazo: {rejectionDeadlinePreview.rejectionDateStr} · Límite: {rejectionDeadlinePreview.deadlineDateStr}
+                                       </span>
+                                    </div>
+                                 )}
                               </fieldset>
                            ) : (
                               <>

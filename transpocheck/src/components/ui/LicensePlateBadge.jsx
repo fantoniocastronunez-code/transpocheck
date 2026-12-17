@@ -1,4 +1,3 @@
-import React from 'react';
 import VinPlateBadge from './VinPlateBadge';
 
 const LicensePlateBadge = ({ text, className = "" }) => {

@@ -30,7 +30,7 @@ export const buildPDFDoc = async (job, isPublic = false, drivers = []) => {
                 reader.onloadend = () => resolve(reader.result);
                 reader.readAsDataURL(fileBlob);
             });
-        } catch (e) { return null; }
+        } catch { return null; }
     };
 
     const fixImageOrientation = async (base64) => {
@@ -228,7 +228,7 @@ export const buildPDFDoc = async (job, isPublic = false, drivers = []) => {
         
         if (job.checklist?.carDamages) {
           const dmgItems = Object.entries(job.checklist.carDamages)
-            .filter(([_, d]) => d && d.status && d.status !== 'ok')
+            .filter(([, d]) => d && d.status && d.status !== 'ok')
             .map(([zone, d]) => `${zone.toUpperCase()}: ${d.status.toUpperCase()}${d.notes ? ` (${d.notes})` : ''}`);
           if (dmgItems.length > 0) {
             docPDF.setFontSize(8); docPDF.setFont("helvetica", "normal"); docPDF.setTextColor(220, 38, 38); docPDF.text("INSPECCIÓN DE DAÑOS REGISTRADOS:", 15, currentY);
@@ -316,7 +316,7 @@ export const buildPDFDoc = async (job, isPublic = false, drivers = []) => {
       if (job.checklist?.clientComments) { docPDF.setFontSize(8); docPDF.setFont("helvetica", "normal"); docPDF.setTextColor(...secondaryColor); docPDF.text("COMENTARIOS:", 15, currentY); docPDF.setFontSize(9); docPDF.setFont("helvetica", "bold"); docPDF.setTextColor(...primaryColor); const commSplit = docPDF.splitTextToSize(cleanStr(job.checklist.clientComments), job.tripType === 'simple' ? 180 : leftColWidth); docPDF.text(commSplit, 15, currentY + 4); currentY += (commSplit.length * 4) + 6; } 
       if(signatureStr) { 
         docPDF.setFontSize(8); docPDF.setFont("helvetica", "normal"); docPDF.setTextColor(...secondaryColor); docPDF.text("FIRMA DE CONFORMIDAD:", 15, currentY); 
-        try { docPDF.addImage(signatureStr, 'JPEG', 15, currentY + 2, 45, 25); } catch(e) { try { docPDF.addImage(signatureStr, 'PNG', 15, currentY + 2, 45, 25); } catch(err){} }
+        try { docPDF.addImage(signatureStr, 'JPEG', 15, currentY + 2, 45, 25); } catch { try { docPDF.addImage(signatureStr, 'PNG', 15, currentY + 2, 45, 25); } catch { /* ignore */ } }
         currentY += 30; 
       } 
     }
@@ -333,7 +333,7 @@ export const buildPDFDoc = async (job, isPublic = false, drivers = []) => {
         const dims = { w: frontPhotoObj.w, h: frontPhotoObj.h }; 
         const frontPhotoStr = frontPhotoObj.data;
         const ratio = dims.h / dims.w; let imgW = 80; let imgH = imgW * ratio; if (imgH > 130) { imgH = 130; imgW = imgH / ratio; } const rightX = 115; const rightY = startY + 6; docPDF.setDrawColor(...borderColor); docPDF.setLineWidth(0.5); docPDF.roundedRect(rightX - 2, rightY - 8, imgW + 4, imgH + 12, 2, 2, 'S'); docPDF.setFillColor(...lightBg); docPDF.rect(rightX - 2, rightY - 8, imgW + 4, 8, 'F'); docPDF.setFontSize(9); docPDF.setFont("helvetica", "bold"); docPDF.setTextColor(...secondaryColor); docPDF.text("VISTA FRONTAL", rightX + (imgW/2), rightY - 3, { align: "center" }); 
-        try { docPDF.addImage(frontPhotoStr, 'JPEG', rightX, rightY + 2, imgW, imgH); } catch(e) { docPDF.addImage(frontPhotoStr, 'PNG', rightX, rightY + 2, imgW, imgH); }
+        try { docPDF.addImage(frontPhotoStr, 'JPEG', rightX, rightY + 2, imgW, imgH); } catch { docPDF.addImage(frontPhotoStr, 'PNG', rightX, rightY + 2, imgW, imgH); }
         if (typeof photos.front === 'string' && photos.front.startsWith('http')) {
           docPDF.link(rightX, rightY + 2, imgW, imgH, { url: photos.front });
         }
@@ -406,7 +406,7 @@ export const buildPDFDoc = async (job, isPublic = false, drivers = []) => {
           if (key.startsWith('det')) fallbackLabel = (job.tripType === 'simple' ? 'Evidencia ' : 'Detalle ') + key.replace('det', '');
           
           docPDF.setDrawColor(...borderColor); docPDF.setLineWidth(0.5); docPDF.roundedRect(finalX - 2, photoY - 8, imgW + 4, imgH + 12, 2, 2, 'S'); docPDF.setFillColor(...lightBg); docPDF.rect(finalX - 2, photoY - 8, imgW + 4, 8, 'F'); docPDF.setFontSize(9); docPDF.setFont("helvetica", "bold"); docPDF.setTextColor(...secondaryColor); docPDF.text((labels[key] || fallbackLabel).toUpperCase(), finalX + (imgW/2), photoY - 3, { align: "center" });
-          try { docPDF.addImage(base64Img, 'JPEG', finalX, photoY + 2, imgW, imgH); } catch(e) { docPDF.addImage(base64Img, 'PNG', finalX, photoY + 2, imgW, imgH); }
+          try { docPDF.addImage(base64Img, 'JPEG', finalX, photoY + 2, imgW, imgH); } catch { docPDF.addImage(base64Img, 'PNG', finalX, photoY + 2, imgW, imgH); }
           if (typeof photos[key] === 'string' && photos[key].startsWith('http')) { docPDF.link(finalX, photoY + 2, imgW, imgH, { url: photos[key] }); }
           
           if (currentCol === 1) { currentCol = 2; } else { currentCol = 1; photoY += (imgH > 80 ? imgH : 80) + 20; } 

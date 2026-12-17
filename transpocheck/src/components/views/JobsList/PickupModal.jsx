@@ -1,5 +1,4 @@
-import React, { useState, useRef } from 'react';
-import { X, Key, CheckCircle, Clock, Camera, Trash2, ArrowLeft } from 'lucide-react';
+import { CheckCircle, Clock, Camera, Trash2, ArrowLeft } from 'lucide-react';
 import PointerRange from '../../ui/PointerRange';
 import { isTrailerVehicle } from '../../../utils/helpers';
 
@@ -20,27 +19,7 @@ export default function PickupModal({
   openCamera,
   vehicles = []
 }) {
-  const [isDragging, setIsDragging] = useState(false);
-  const svgRef = useRef(null);
-
   if (!pickupPromptJob) return null;
-
-  const updateFuelFromEvent = (e) => {
-    if (!svgRef.current) return;
-    const rect = svgRef.current.getBoundingClientRect();
-    const clientX = e.clientX ?? (e.touches && e.touches[0]?.clientX);
-    const clientY = e.clientY ?? (e.touches && e.touches[0]?.clientY);
-    if (clientX == null || clientY == null) return;
-    
-    const centerX = rect.left + rect.width / 2;
-    const centerY = rect.top + rect.height * (100 / 110);
-    const dx = clientX - centerX;
-    const dy = centerY - clientY;
-    let angle = Math.atan2(dx, dy) * (180 / Math.PI);
-    if (angle < -90) angle = -90;
-    if (angle > 90) angle = 90;
-    setPickupFuelLevel((angle + 90) / 180);
-  };
 
   const isServiceJob = pickupPromptJob?.tripType === 'simple';
   const isTrailerJob = isTrailerVehicle(pickupPromptJob, vehicles);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { collection, addDoc, updateDoc, doc, deleteDoc, getDocs } from 'firebase/firestore';
 import { BookOpen, MapPin, Search, User, Edit2, Trash2 } from 'lucide-react';
 
@@ -65,7 +65,7 @@ export default function ConfigDirectory({ db, showAlert, showConfirm }) {
             const snap = await getDocs(collection(db, 'directory'));
             setDirectoryList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
             e.target.reset(); 
-         } catch (err) { showAlert("Error al guardar."); } 
+         } catch { showAlert("Error al guardar."); } 
       }} className="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 space-y-4 w-full lg:w-1/2 min-w-0">
         <div className="flex justify-between items-center">
            <h3 className="font-extrabold flex items-center gap-2 text-slate-800 dark:text-slate-200"><BookOpen className="text-blue-600 dark:text-blue-400 w-5 h-5"/> {editingDir ? 'Editar Destino' : 'Nuevo Destino'}</h3>

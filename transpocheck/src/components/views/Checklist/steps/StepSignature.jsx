@@ -1,4 +1,3 @@
-import React from 'react';
 import { FileSignature, CheckCircle } from 'lucide-react';
 import { useChecklist } from '../ChecklistContext';
 import SignaturePad from '../../../ui/SignaturePad';

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Search, Clock, MapPin, CheckCircle } from 'lucide-react';
 import { useChecklist } from '../ChecklistContext';
 import { useDejaVu } from '../hooks/useDejaVu';
@@ -204,7 +204,7 @@ export const StepData = () => {
                 value={formData.rtStatus}
                 onChange={e => {
                   setF('rtStatus', e.target.value);
-                  if (e.target.value !== 'pendiente' && !formData.prtFinishTime && formData.prtArrivalTime) {
+                  if (e.target.value !== 'pendiente' && !formData.prtFinishTime) {
                     setF('prtFinishTime', Date.now());
                   }
                 }}

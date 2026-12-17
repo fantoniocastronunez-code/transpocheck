@@ -1,7 +1,7 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   Activity, Search, X, ChevronDown, ChevronRight, Filter,
-  Zap, Truck, Wallet, UserPlus, Clock, RefreshCw, Eye
+  RefreshCw
 } from 'lucide-react';
 import {
   deriveActivitiesFromJobs,
@@ -186,7 +186,7 @@ const TimeGroup = ({ group }) => {
 // ══════════════════════════════════════════════════════
 // COMPONENTE PRINCIPAL: ACTIVITY VIEW
 // ══════════════════════════════════════════════════════
-export default function ActivityView({ jobs, drivers, expenses, currentUserEmail, activeRole }) {
+export default function ActivityView({ jobs, drivers, expenses }) {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [driverFilter, setDriverFilter] = useState('');

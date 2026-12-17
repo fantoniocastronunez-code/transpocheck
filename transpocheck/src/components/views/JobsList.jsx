@@ -1,12 +1,12 @@
 
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { updateDoc, doc, deleteDoc, addDoc, collection, deleteField, getDocs, query, where } from 'firebase/firestore';
-import { ref, uploadString, getDownloadURL, deleteObject, listAll } from 'firebase/storage';
+import { ref, uploadString, getDownloadURL, deleteObject } from 'firebase/storage';
 import { storage } from '../../firebase';
 import {
   Edit2, MoreVertical, Navigation, Share2, Users, CheckCircle,
   Copy, X, XCircle, MapPin, Clock, FileDown, Search, ChevronUp, ChevronDown,
-  Trash2, Car, Repeat, PenTool, Truck, Plus, FileText, AlertCircle, DollarSign, Map as MapIcon, RefreshCw, Save, Camera, Key, HardDrive
+  Trash2, Car, Repeat, PenTool, Truck, Plus, FileText, AlertCircle, DollarSign, Map as MapIcon, RefreshCw, Save, HardDrive
 } from 'lucide-react';
 import LicensePlateBadge from '../ui/LicensePlateBadge';
 import VinPlateBadge from '../ui/VinPlateBadge';
@@ -24,14 +24,14 @@ import HistoryModal from './JobsList/HistoryModal';
 import JobExpenseModal from './JobsList/JobExpenseModal';
 import ArrivalModal from './JobsList/ArrivalModal';
 import PickupModal from './JobsList/PickupModal';
-import { formatDateDisplay, analyzeJobStatus, generateStandardFileName, generateWhatsAppText, getRouteStr, resizeImage, resizeAndWatermarkImage, isTrailerVehicle, getRtFinalDestination, safeStorageSetJson, copyTextToClipboard, getAssignableDrivers } from '../../utils/helpers';
+import { formatDateDisplay, analyzeJobStatus, generateStandardFileName, generateWhatsAppText, getRouteStr, resizeAndWatermarkImage, isTrailerVehicle, getRtFinalDestination, safeStorageSetJson, copyTextToClipboard, getAssignableDrivers } from '../../utils/helpers';
 import { getPlatformConfig } from '../../utils/platformConfig';
 import { purgeOrphanStoragePhotos, formatBytes } from '../../utils/storageMetrics';
 import { saveJobToMonthlyStatsBeforeDelete, getMonthKey, extractLightweightJob, calculateStatsFromLightweightJobs } from '../../utils/statsSync';
 
 export default function JobsList({ jobs, drivers, role, isEasyMode = false, onStartChecklist, onEditJob, onNewJob, db, currentUserEmail, showAlert, showConfirm, allClientsList, onLoadMore, vehicles, syncQueue = [] }) {
   const [menuOpenId, setMenuOpenId] = useState(null);
-  const attemptedReschedules = React.useRef(new Set());
+  const attemptedReschedules = useRef(new Set());
   const [auditMode, setAuditMode] = useState(false); // <-- NUEVO: Estado del switch de auditoría
   const [jobToFail, setJobToFail] = useState(null);
   const [prtPromptJob, setPrtPromptJob] = useState(null);
@@ -69,7 +69,6 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
   const [showFleetMenu, setShowFleetMenu] = useState(false); // <-- NUEVO ESTADO PARA EL MENÚ
   const [showActiveFleetsModal, setShowActiveFleetsModal] = useState(false); // <-- NUEVO: Para ver y editar flotas activas
 
-  const [historyClientFilter, setHistoryClientFilter] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [localSearchTerm, setLocalSearchTerm] = useState(''); // <-- NUEVO: Estado para el Anti-Lag (Debounce)
 
@@ -80,9 +79,6 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
 
   const [pdfReadyToShare, setPdfReadyToShare] = useState(null); // <-- NUEVO: Para resolver bloqueo de Safari en iOS
   const [modalCopied, setModalCopied] = useState(false);
-
-  const [isCalculatingKm, setIsCalculatingKm] = useState(false); // NUEVO: Estado para recálculo de KM
-  const [calcProgress, setCalcProgress] = useState(''); // NUEVO: Progreso del recálculo
 
   // NUEVO: Estados para Buscar y Reemplazar Masivo
   const [showReplaceModal, setShowReplaceModal] = useState(false);
@@ -477,7 +473,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
   };
 
   // NUEVO: Diccionario histórico inteligente para encontrar la última foto de cada vehículo
-  const latestVehiclePhotos = React.useMemo(() => {
+  const latestVehiclePhotos = useMemo(() => {
     const photoMap = {};
     // Ordenamos de más nuevo a más viejo para quedarnos con la última foto
     const sortedAll = [...(jobs || [])].sort((a, b) => (b.completedAt || b.createdAt || 0) - (a.completedAt || a.createdAt || 0));
@@ -630,7 +626,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
               else if (foundPrt.address) dest = `${foundPrt.address}, ${foundPrt.comuna || 'Santiago'}, Chile`;
             }
           }
-        } catch (e) { }
+        } catch { /* ignore */ }
       }
 
       // PRECAUCIÓN: No arruinar los Plus Codes agregándoles ", Chile" (Los Plus Codes usan un signo '+')
@@ -713,7 +709,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
         return (totalMeters / 1000).toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' km';
       }
       return 'No calculado';
-    } catch (err) {
+    } catch {
       return 'No calculado';
     }
   };
@@ -937,13 +933,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
   });
 
   const activeJobs = sortedJobs.filter(j => j.status === 'requested' || j.status === 'pending' || j.status === 'accepted' || j.status === 'pending_guide');
-  const historyJobsRaw = sortedJobs.filter(j => j.status === 'completed' || j.status === 'failed');
-
-  const historyJobs = historyJobsRaw.filter(j => {
-    if (!historyClientFilter) return true;
-    if (historyClientFilter === 'OTRO') return !allClientsList.includes(j.client);
-    return j.client === historyClientFilter;
-  });
+  const historyJobs = sortedJobs.filter(j => j.status === 'completed' || j.status === 'failed');
 
   const isToday = (timestamp) => {
     if (!timestamp) return false;
@@ -1178,38 +1168,6 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
     }
   };
 
-  // Función Global (Recalcula TODOS los traslados finalizados)
-  const handleRecalculateKm = async () => {
-    if (!window.google || !window.google.maps) return showAlert("La API de Google Maps no está disponible en este momento.");
-
-    const jobsToUpdate = jobs.filter(j =>
-      (j.status === 'completed' || j.status === 'failed') &&
-      j.origin && (j.destination || j.destName || j.tripType === 'revision')
-    );
-
-    if (jobsToUpdate.length === 0) return showAlert("No se encontraron traslados válidos para recalcular.");
-
-    showConfirm(`Se actualizarán las distancias de ${jobsToUpdate.length} traslados finalizados. ¿Deseas recalcularlos ahora de forma automática? (Puede tardar un momento)`, async () => {
-      setIsCalculatingKm(true);
-      let successCount = 0;
-
-      for (let i = 0; i < jobsToUpdate.length; i++) {
-        const job = jobsToUpdate[i];
-        setCalcProgress(`${i + 1}/${jobsToUpdate.length}`);
-        const dist = await calculateJobDistance(job);
-        if (dist !== 'No calculado') {
-          await updateDoc(doc(db, 'transport_jobs', job.id), { drivenDistance: dist });
-          successCount++;
-        }
-        await new Promise(r => setTimeout(r, 800)); // Delay para no saturar la API
-      }
-
-      setIsCalculatingKm(false);
-      setCalcProgress('');
-      showAlert(`✅ Recálculo terminado. Se actualizaron ${successCount} traslados correctamente.`);
-    });
-  };
-
   // Función Individual de Recálculo (Usa el mismo motor inteligente)
   const handleSingleRecalculate = async (job) => {
     if (!window.google || !window.google.maps) return showAlert("La API de Google Maps no está disponible.");
@@ -1223,7 +1181,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       } else {
         showAlert("❌ Maps no pudo trazar la ruta con esas direcciones.");
       }
-    } catch (err) {
+    } catch {
       showAlert("❌ Error al procesar la ruta.");
     } finally {
       setProcessingId(null);
@@ -1367,7 +1325,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
   const renderActiveJobCard = (j) => <JobCard key={j.id} j={j} {...jobCardProps} />;
 
   const historyJobCardProps = {
-    drivers, getJobIdentifier, setSelectedHistoryJob, latestVehiclePhotos, setFullScreenPhoto, auditMode, isAdminView, setEditDateJob, setEditKmJob, setEditDriverJob, handleSingleRecalculate, processingId, onEditJob, handleDuplicateJob, generatePDF, handleShareWhatsAppPDF, handleDeleteJob, updateDoc, doc, deleteField, db, showConfirm, showAlert, getRtFinalDestination, LicensePlateBadge, VinPlateBadge, AlertCircle, Navigation, Edit2, MapPin, FileText, Clock, MapIcon, CheckCircle, Repeat, FileDown, Trash2, Share2,
+    jobs, drivers, getJobIdentifier, setSelectedHistoryJob, latestVehiclePhotos, setFullScreenPhoto, auditMode, isAdminView, setEditDateJob, setEditKmJob, setEditDriverJob, handleSingleRecalculate, processingId, onEditJob, handleDuplicateJob, generatePDF, handleShareWhatsAppPDF, handleDeleteJob, updateDoc, doc, deleteField, db, showConfirm, showAlert, getRtFinalDestination, LicensePlateBadge, VinPlateBadge, AlertCircle, Navigation, Edit2, MapPin, FileText, Clock, MapIcon, CheckCircle, Repeat, FileDown, Trash2, Share2,
     // FALTANTES DE SEGURIDAD EN EL HISTORIAL:
     Copy, MoreVertical, cpyWapp, setExpenseModalJob
   };
@@ -1587,7 +1545,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
     showConfirm("⚠️ ¿Deseas escanear y eliminar las fotos huérfanas de Firebase Storage?\n\nEsta función buscará fotos de traslados eliminados en el pasado que quedaron ocupando espacio en la nube. Las fotos de documentos de vehículos (SOAP, Revisión Técnica, etc.) se protegerán y NO se borrarán.", async () => {
       try {
         showAlert("⏳ Escaneando base de datos y Storage en busca de fotos huérfanas...");
-        const result = await purgeOrphanStoragePhotos(db, storage, vehicles, (msg) => showAlert(`⏳ ${msg}`));
+        const result = await purgeOrphanStoragePhotos(db, storage, (msg) => showAlert(`⏳ ${msg}`));
         if (result.deletedCount === 0) {
           showAlert("✅ ¡Excelente! No se encontraron fotos huérfanas en Storage. Tu almacenamiento está completamente al día.");
         } else {
@@ -1625,7 +1583,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       link.download = `Actas_LogisticAPP_${new Date().toISOString().split('T')[0]}.zip`;
       link.click();
       showAlert("✅ ¡Archivo ZIP generado y descargado con éxito!");
-    } catch (err) { showAlert("Error al generar ZIP."); }
+    } catch { showAlert("Error al generar ZIP."); }
   };
 
   // NUEVO: Función para Buscar y Reemplazar Masivamente
@@ -1927,7 +1885,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
                           onClick={(e) => {
                             e.stopPropagation();
                             showConfirm("¿Cambiar a Aprobado Legal?", async () => {
-                              try { await updateDoc(doc(db, 'transport_jobs', j.id), { prt_result: 'aprobado', checklist: { ...(j.checklist || {}), rtStatus: 'aprobado' }, status: 'completed', failedReason: deleteField() }); showAlert("✅ Corregido a Legal"); } catch (err) { showAlert("Error al actualizar"); }
+                              try { await updateDoc(doc(db, 'transport_jobs', j.id), { prt_result: 'aprobado', checklist: { ...(j.checklist || {}), rtStatus: 'aprobado' }, status: 'completed', failedReason: deleteField() }); showAlert("✅ Corregido a Legal"); } catch { showAlert("Error al actualizar"); }
                             });
                           }}
                           className={`px-3 py-1.5 rounded-lg text-[9px] font-black uppercase transition-all ${j.prt_result === 'aprobado' || j.checklist?.rtStatus === 'aprobado' ? 'bg-green-500 text-white shadow-sm ring-2 ring-green-200' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-green-50 dark:bg-green-900/30 hover:text-green-600 dark:text-green-400 hover:border-green-200 dark:border-green-800/50'}`}>
@@ -1937,7 +1895,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
                           onClick={(e) => {
                             e.stopPropagation();
                             showConfirm("¿Cambiar a Aprobado con Ayuda?", async () => {
-                              try { await updateDoc(doc(db, 'transport_jobs', j.id), { prt_result: 'aprobado_ayuda', checklist: { ...(j.checklist || {}), rtStatus: 'aprobado_ayuda' }, status: 'completed', failedReason: deleteField() }); showAlert("✅ Corregido a Con Ayuda"); } catch (err) { showAlert("Error al actualizar"); }
+                              try { await updateDoc(doc(db, 'transport_jobs', j.id), { prt_result: 'aprobado_ayuda', checklist: { ...(j.checklist || {}), rtStatus: 'aprobado_ayuda' }, status: 'completed', failedReason: deleteField() }); showAlert("✅ Corregido a Con Ayuda"); } catch { showAlert("Error al actualizar"); }
                             });
                           }}
                           className={`px-3 py-1.5 rounded-lg text-[9px] font-black uppercase transition-all ${j.prt_result === 'aprobado_ayuda' || j.checklist?.rtStatus === 'aprobado_ayuda' ? 'bg-amber-500 text-white shadow-sm ring-2 ring-amber-200' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-amber-50 dark:bg-amber-900/30 hover:text-amber-600 dark:text-amber-400 hover:border-amber-200 dark:border-amber-800/50'}`}>
@@ -1947,7 +1905,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
                           onClick={(e) => {
                             e.stopPropagation();
                             showConfirm("¿Cambiar a Rechazado?", async () => {
-                              try { await updateDoc(doc(db, 'transport_jobs', j.id), { prt_result: 'rechazado', checklist: { ...(j.checklist || {}), rtStatus: 'rechazado' }, status: 'failed', failedReason: 'Rechazo en Planta PRT (Editado por Admin)' }); showAlert("✅ Corregido a Rechazado"); } catch (err) { showAlert("Error al actualizar"); }
+                              try { await updateDoc(doc(db, 'transport_jobs', j.id), { prt_result: 'rechazado', prtRejectedAt: j.prtRejectedAt || Date.now(), checklist: { ...(j.checklist || {}), rtStatus: 'rechazado' }, status: 'failed', failedReason: 'Rechazo en Planta PRT (Editado por Admin)' }); showAlert("✅ Corregido a Rechazado"); } catch { showAlert("Error al actualizar"); }
                             });
                           }}
                           className={`px-3 py-1.5 rounded-lg text-[9px] font-black uppercase transition-all ${j.prt_result === 'rechazado' || j.checklist?.rtStatus === 'rechazado' ? 'bg-red-500 text-white shadow-sm ring-2 ring-red-200' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-red-50 dark:bg-red-900/30 hover:text-red-600 dark:text-red-400 hover:border-red-200 dark:border-red-800/50'}`}>
@@ -2127,6 +2085,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
               const extraUpdates = {
                 prt_result: 'rechazado',
                 prt_reason: reasonText,
+                prtRejectedAt: prtPromptJob.prtRejectedAt || Date.now(),
                 checklist: mergedChecklist,
                 destination: newDestination
               };
@@ -2597,7 +2556,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
                           </div>
                           <button onClick={() => {
                             showConfirm(`¿Quitar la patente ${getJobIdentifier(j)} de este convoy?`, async () => {
-                              try { await updateDoc(doc(db, 'transport_jobs', j.id), { fleetGroup: deleteField() }); showAlert("✅ Vehículo removido del convoy."); } catch (e) { showAlert("❌ Error al desagrupar."); }
+                              try { await updateDoc(doc(db, 'transport_jobs', j.id), { fleetGroup: deleteField() }); showAlert("✅ Vehículo removido del convoy."); } catch { showAlert("❌ Error al desagrupar."); }
                             });
                           }} className="text-red-400 hover:text-red-600 dark:text-red-400 hover:bg-red-50 dark:bg-red-900/30 p-2 rounded-lg transition-colors shrink-0" title="Quitar de la flota">
                             <X className="w-4 h-4" />
@@ -2612,7 +2571,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
                           try {
                             for (const j of fleetJobs) { await updateDoc(doc(db, 'transport_jobs', j.id), { fleetGroup: deleteField() }); }
                             showAlert("✅ Convoy desarmado completamente.");
-                          } catch (e) { showAlert("❌ Error al desarmar flota."); } finally { setProcessingId(null); }
+                          } catch { showAlert("❌ Error al desarmar flota."); } finally { setProcessingId(null); }
                         });
                       }} disabled={processingId === `disband-${fleetId}`} className="w-full text-center text-[11px] font-black text-red-500 hover:text-red-700 dark:text-red-400 hover:bg-red-100 dark:bg-red-900/40 py-2.5 rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50">
                         {processingId === `disband-${fleetId}` ? <Clock className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
@@ -3111,22 +3070,22 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
             try {
               const compressed = await resizeAndWatermarkImage(file, 800, 0.5);
               setArrivalPhoto(compressed.base64);
-            } catch (e) { showAlert("❌ Error procesando foto del odómetro. Código: [ERR-PHOTO-ODOMETER]"); }
+            } catch { showAlert("❌ Error procesando foto del odómetro. Código: [ERR-PHOTO-ODOMETER]"); }
           } else if (cameraConfig.target === 'arrivalFuelPhoto') {
             try {
               const compressed = await resizeAndWatermarkImage(file, 800, 0.5);
               setArrivalFuelPhoto(compressed.base64);
-            } catch (e) { showAlert("❌ Error procesando foto de combustible. Código: [ERR-PHOTO-FUEL]"); }
+            } catch { showAlert("❌ Error procesando foto de combustible. Código: [ERR-PHOTO-FUEL]"); }
           } else if (cameraConfig.target === 'pickupPhoto') {
             try {
               const compressed = await resizeAndWatermarkImage(file, 800, 0.5);
               setPickupPhoto(compressed.base64);
-            } catch (e) { showAlert("❌ Error procesando foto del odómetro. Código: [ERR-PHOTO-ODOMETER]"); }
+            } catch { showAlert("❌ Error procesando foto del odómetro. Código: [ERR-PHOTO-ODOMETER]"); }
           } else if (cameraConfig.target === 'pickupFuelPhoto') {
             try {
               const compressed = await resizeAndWatermarkImage(file, 800, 0.5);
               setPickupFuelPhoto(compressed.base64);
-            } catch (e) { showAlert("❌ Error procesando foto de combustible. Código: [ERR-PHOTO-FUEL]"); }
+            } catch { showAlert("❌ Error procesando foto de combustible. Código: [ERR-PHOTO-FUEL]"); }
           }
           setProcessingId(null);
         }}

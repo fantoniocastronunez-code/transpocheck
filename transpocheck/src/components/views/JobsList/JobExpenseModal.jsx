@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { 
-  Receipt, Fuel, Camera, X, Check, DollarSign, 
-  AlertCircle, Loader2, Plus, Tag, FileText, CheckCircle2, Trash2 
+  Receipt, Fuel, Camera, X, Check, 
+  Loader2, Plus, FileText, CheckCircle2, Trash2 
 } from 'lucide-react';
 import InAppCamera from '../../ui/InAppCamera';
 import { resizeImage } from '../../../utils/helpers';
@@ -15,7 +15,6 @@ export default function JobExpenseModal({
   currentUserEmail,
   drivers = [],
   showAlert,
-  showConfirm,
   db,
   setFullScreenPhoto
 }) {

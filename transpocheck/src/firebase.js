@@ -24,7 +24,7 @@ try {
   database = initializeFirestore(app, {
     localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
   });
-} catch (error) {
+} catch {
   database = getFirestore(app);
 }
 export const db = database;

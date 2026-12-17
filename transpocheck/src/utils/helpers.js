@@ -137,7 +137,7 @@ export const resizeImage = (file, maxWidth = 1920, quality = 0.85) => {
 
         worker.onerror = () => { runFallback(); worker.terminate(); };
         worker.postMessage({ file, maxWidth, quality });
-      } catch (e) {
+      } catch {
         runFallback();
       }
     } else {
@@ -221,7 +221,7 @@ export const getRouteStr = (j) => {
     const returnOpt = j.checklist?.rtReturnOption || j.draft?.formData?.rtReturnOption;
     const returnDest = j.checklist?.rtReturnDestination || j.draft?.formData?.rtReturnDestination;
 
-    let ret = null;
+    let ret;
     if ((returnOpt === 'other' || returnOpt === 'destination') && returnDest) {
       ret = returnDest;
     } else if (returnOpt === 'origin') {
@@ -260,6 +260,172 @@ export const getRtProcedureCosts = (j) => {
   return { rev, insp, frenos, gases, rechazoMec, total };
 };
 
+export const getInitialPrtChecklistCosts = (job) => {
+  if (!job || job.tripType !== 'revision') return {};
+  const planPrices = job.rtData?.procedurePrices || {};
+  const chk = job.checklist || {};
+  return {
+    prtCostRevision: chk.prtCostRevision ?? (job.rtData?.revision ? (Number(planPrices.revision) || 0) : 0),
+    prtCostInspeccion: chk.prtCostInspeccion ?? (job.rtData?.inspeccion ? (Number(planPrices.inspeccion) || 0) : 0),
+    prtCostFrenos: chk.prtCostFrenos ?? (job.rtData?.frenos ? (Number(planPrices.frenos) || 0) : 0),
+    prtCostGases: chk.prtCostGases ?? (job.rtData?.gases ? (Number(planPrices.gases) || 0) : 0),
+    prtCostRechazoMecanico: chk.prtCostRechazoMecanico ?? (job.rtData?.rechazoMecanico ? (Number(planPrices.rechazoMecanico) || 0) : 0)
+  };
+};
+
+export const PRT_REJECTION_TERM_DAYS = 15;
+
+export const parseLocalDateMs = (val) => {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  const str = String(val).trim();
+  const ymd = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymd) {
+    return new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]), 12, 0, 0).getTime();
+  }
+  const parsed = Date.parse(str);
+  return Number.isNaN(parsed) ? null : parsed;
+};
+
+export const toLocalYmd = (msOrDate) => {
+  const ms = parseLocalDateMs(msOrDate);
+  if (!ms) return '';
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+export const isPrtJobRejected = (job) => Boolean(
+  job?.tripType === 'revision' && (
+    job?.prt_result === 'rechazado' ||
+    job?.checklist?.rtStatus === 'rechazado' ||
+    job?.status === 'failed'
+  )
+);
+
+export const isPrtJobApproved = (job) => Boolean(
+  job?.tripType === 'revision' && (
+    job?.prt_result === 'aprobado' ||
+    job?.prt_result === 'aprobado_ayuda' ||
+    job?.checklist?.rtStatus === 'aprobado' ||
+    job?.checklist?.rtStatus === 'aprobado_ayuda'
+  )
+);
+
+export const getPrtRejectionTimestamp = (job) => {
+  if (!job || job.tripType !== 'revision') return null;
+  if (job.rtData?.isRejection && job.rtData?.originalRejectionDate) {
+    return parseLocalDateMs(job.rtData.originalRejectionDate);
+  }
+  if (isPrtJobRejected(job)) {
+    return (
+      parseLocalDateMs(job.prtRejectedAt) ||
+      parseLocalDateMs(job.checklist?.prtFinishTime) ||
+      parseLocalDateMs(job.completedAt) ||
+      parseLocalDateMs(job.scheduledDate) ||
+      parseLocalDateMs(job.createdAt)
+    );
+  }
+  return null;
+};
+
+export const getPrtDeadlineInfo = (rejectionAt, nowMs = Date.now()) => {
+  const rejMs = parseLocalDateMs(rejectionAt);
+  if (!rejMs) return null;
+  const rejDate = new Date(rejMs);
+  const rejStart = new Date(rejDate.getFullYear(), rejDate.getMonth(), rejDate.getDate());
+  const deadlineStart = new Date(rejStart);
+  deadlineStart.setDate(deadlineStart.getDate() + PRT_REJECTION_TERM_DAYS);
+
+  const nowDate = new Date(nowMs);
+  const todayStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+  const daysRemaining = Math.round((deadlineStart.getTime() - todayStart.getTime()) / 86400000);
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const formatDmy = (d) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+  const formatDm = (d) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+
+  let status = 'ok';
+  let label = `Plazo PRT: quedan ${daysRemaining} día${daysRemaining === 1 ? '' : 's'} (vence ${formatDm(deadlineStart)})`;
+  if (daysRemaining < 0) {
+    const overdue = Math.abs(daysRemaining);
+    status = 'expired';
+    label = `Plazo 15d vencido hace ${overdue} día${overdue === 1 ? '' : 's'} (${formatDm(deadlineStart)})`;
+  } else if (daysRemaining === 0) {
+    status = 'due_today';
+    label = `Último día plazo PRT (hoy ${formatDm(deadlineStart)})`;
+  } else if (daysRemaining <= 3) {
+    status = 'urgent';
+    label = `Plazo PRT: vence en ${daysRemaining} día${daysRemaining === 1 ? '' : 's'} (${formatDm(deadlineStart)})`;
+  }
+
+  return {
+    rejectionAt: rejMs,
+    deadlineAt: deadlineStart.getTime(),
+    rejectionDateStr: formatDmy(rejStart),
+    deadlineDateStr: formatDmy(deadlineStart),
+    deadlineShort: formatDm(deadlineStart),
+    daysRemaining,
+    status,
+    label
+  };
+};
+
+export const getLatestPrtRejectionForVehicle = (jobsList, { plate, vin, excludeJobId } = {}) => {
+  if (!Array.isArray(jobsList) || jobsList.length === 0) return null;
+  const cleanPlate = plate && plate !== 'S/N' ? String(plate).trim().toUpperCase() : '';
+  const cleanVin = vin && vin !== 'S/N' ? String(vin).trim().toUpperCase() : '';
+  if (!cleanPlate && !cleanVin) return null;
+
+  const matchingRtJobs = jobsList
+    .filter(j => {
+      if (!j || j.tripType !== 'revision') return false;
+      if (excludeJobId && j.id === excludeJobId) return false;
+      const jPlate = j.plate && j.plate !== 'S/N' ? String(j.plate).trim().toUpperCase() : '';
+      const jVin = j.vin && j.vin !== 'S/N' ? String(j.vin).trim().toUpperCase() : '';
+      return Boolean(
+        (cleanPlate && (jPlate === cleanPlate || jVin === cleanPlate)) ||
+        (cleanVin && (jVin === cleanVin || jPlate === cleanVin))
+      );
+    })
+    .map(j => ({
+      job: j,
+      sortTs:
+        parseLocalDateMs(j.prtRejectedAt) ||
+        parseLocalDateMs(j.checklist?.prtFinishTime) ||
+        parseLocalDateMs(j.completedAt) ||
+        parseLocalDateMs(j.createdAt) ||
+        parseLocalDateMs(j.scheduledDate) ||
+        0
+    }))
+    .sort((a, b) => b.sortTs - a.sortTs);
+
+  if (matchingRtJobs.length === 0) return null;
+
+  const latestRejected = matchingRtJobs.find(entry => isPrtJobRejected(entry.job));
+  if (!latestRejected) return null;
+
+  const resolvedByApproved = matchingRtJobs.find(
+    entry => entry.sortTs > latestRejected.sortTs && isPrtJobApproved(entry.job)
+  );
+
+  return {
+    job: latestRejected.job,
+    rejectionAt: getPrtRejectionTimestamp(latestRejected.job) || latestRejected.sortTs,
+    resolvedByJob: resolvedByApproved?.job || null
+  };
+};
+
+export const getPrtDeadlineBadgeClass = (status) => {
+  if (status === 'expired' || status === 'due_today') {
+    return 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800/60 text-red-700 dark:text-red-400';
+  }
+  if (status === 'urgent') {
+    return 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-700 dark:text-amber-400';
+  }
+  return 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800/60 text-sky-700 dark:text-sky-400';
+};
+
 export const getExtraWappTxt = (j) => {
   let t = '';
   if (j.checklist?.hasWaitTime) t += `\nTIEMPO DE ESPERA: ${j.checklist.waitTime || 'Sí'}`;
@@ -285,6 +451,15 @@ export const getExtraWappTxt = (j) => {
       const reasonTxt = j.rtData.rejectionReason ? ` (${j.rtData.rejectionReason})` : '';
       if (tipoRechazo || reasonTxt) {
         t += `\nVA POR RECHAZO: ${tipoRechazo}${reasonTxt}`;
+      }
+      const origDeadline = j.rtData.originalRejectionDate ? getPrtDeadlineInfo(j.rtData.originalRejectionDate) : null;
+      if (origDeadline) {
+        t += `\nPLAZO RE-REVISIÓN (15d): hasta ${origDeadline.deadlineDateStr}`;
+      }
+    } else if (isPrtJobRejected(j)) {
+      const rejDeadline = getPrtDeadlineInfo(getPrtRejectionTimestamp(j));
+      if (rejDeadline) {
+        t += `\nPLAZO RE-REVISIÓN (15d): hasta ${rejDeadline.deadlineDateStr}`;
       }
     }
 

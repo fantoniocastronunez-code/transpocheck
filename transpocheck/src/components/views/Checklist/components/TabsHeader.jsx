@@ -1,4 +1,3 @@
-import React from 'react';
 import { useChecklist } from '../ChecklistContext';
 import { Check, ClipboardList, Camera, PenTool, FileText, Eye } from 'lucide-react';
 

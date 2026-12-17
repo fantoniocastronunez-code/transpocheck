@@ -1,4 +1,4 @@
-import { doc, getDoc, setDoc, deleteField } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 
 /**
  * Parsea distancias en formatos variados: "25 km", "25,5 km", "25.5 km", "1.200 km", o número.
@@ -167,7 +167,7 @@ export const calculateStatsFromLightweightJobs = (jobsList = []) => {
         try {
           const jDate = new Date(j.completedAt).toISOString().split('T')[0];
           if (jDate === todayStr) todayKm += km;
-        } catch(e) {}
+        } catch { /* ignore */ }
       }
 
       const drvName = j.driverName || 'Desconocido';

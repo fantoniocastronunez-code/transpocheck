@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { updateDoc, doc, addDoc, collection, deleteDoc } from 'firebase/firestore';
 import {
   Wallet, ArrowUpCircle, ArrowDownCircle, CheckCircle,
@@ -885,7 +885,7 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
             const dataUrl = await resizeImage(f, 500, 0.4);
             if (cameraConfig.target === 'return') setReturnReceipt(dataUrl);
             else if (cameraConfig.target === 'expense') setExpenseReceipt(dataUrl);
-          } catch (e) {
+          } catch {
             showAlert("Error procesando foto");
           }
         }}

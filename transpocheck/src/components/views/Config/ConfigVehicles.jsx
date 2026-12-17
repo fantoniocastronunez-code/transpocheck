@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { collection, addDoc, updateDoc, doc, deleteDoc } from 'firebase/firestore';
 import { Truck, Edit2, Trash2, ChevronDown, ChevronUp, AlertTriangle, X } from 'lucide-react';
 import LicensePlateBadge from '../../ui/LicensePlateBadge';

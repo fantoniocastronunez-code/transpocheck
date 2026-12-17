@@ -1,5 +1,3 @@
-import React from 'react';
-
 const VinPlateBadge = ({ vin, compact = false, className = "" }) => {
   if (!vin) return null;
 

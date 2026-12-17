@@ -1,12 +1,11 @@
 // src/components/views/Config/FirebaseStorageMetrics.jsx
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Cloud, HardDrive, RefreshCw, Trash2, ShieldCheck, Truck, Clock, CheckCircle2, AlertTriangle, Sparkles } from 'lucide-react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { formatBytes, scanStorageMetrics, purgeOrphanStoragePhotos } from '../../../utils/storageMetrics';
 
-export default function FirebaseStorageMetrics({ db, storage, vehicles, showAlert, showConfirm }) {
+export default function FirebaseStorageMetrics({ db, storage, showAlert, showConfirm }) {
   const [metrics, setMetrics] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [purging, setPurging] = useState(false);
   const [progressMsg, setProgressMsg] = useState('');
@@ -18,10 +17,8 @@ export default function FirebaseStorageMetrics({ db, storage, vehicles, showAler
       if (snap.exists()) {
         setMetrics(snap.data());
       }
-      setLoading(false);
     }, (err) => {
       console.warn('[ERR-METRICS-SUBSCRIBE]', err);
-      setLoading(false);
     });
 
     return () => unsub();
@@ -60,7 +57,7 @@ export default function FirebaseStorageMetrics({ db, storage, vehicles, showAler
         try {
           setPurging(true);
           setProgressMsg('Eliminando fotos huérfanas...');
-          const result = await purgeOrphanStoragePhotos(db, storage, vehicles, (msg) => setProgressMsg(msg));
+          const result = await purgeOrphanStoragePhotos(db, storage, (msg) => setProgressMsg(msg));
           
           if (result.deletedCount === 0) {
             showAlert('✅ No se encontraron fotos huérfanas. Tu almacenamiento en Storage está completamente al día.');
