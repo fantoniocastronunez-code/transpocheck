@@ -400,6 +400,7 @@ export const useChecklistSync = ({
     }
 
     let completed = 0;
+    let hasUploadErrors = false;
     const updateProgress = (fileName) => {
       completed++;
       if (setUploadProgress) setUploadProgress(prev => ({ ...prev, current: completed, text: `Subiendo ${fileName}...` }));
@@ -412,6 +413,7 @@ export const useChecklistSync = ({
           uploadedPhotos[key] = url;
           updateProgress(`foto ${key.toUpperCase()}`);
         } catch (err) {
+          hasUploadErrors = true;
           console.error(`[ERR-UPLOAD-PHOTO-${key.toUpperCase()}] Error subiendo foto ${key}:`, err);
         }
       } else {
@@ -429,6 +431,7 @@ export const useChecklistSync = ({
             uploadedDocsPhotos[key] = url;
             updateProgress(`doc ${key.toUpperCase()}`);
           } catch (err) {
+            hasUploadErrors = true;
             console.error(`[ERR-UPLOAD-DOC-${key.toUpperCase()}] Error subiendo foto doc ${key}:`, err);
           }
         } else if (typeof val === 'string' && val.startsWith('http')) {
@@ -443,6 +446,7 @@ export const useChecklistSync = ({
         d.signatureData = url;
         updateProgress('Firma');
       } catch (err) {
+        hasUploadErrors = true;
         console.error("[ERR-UPLOAD-SIGN-01] Error subiendo firma:", err);
       }
     }
@@ -453,6 +457,7 @@ export const useChecklistSync = ({
         d.fuelReceipt = url;
         updateProgress('Boleta Combustible');
       } catch (err) {
+        hasUploadErrors = true;
         console.error("[ERR-UPLOAD-FUEL-RECEIPT-01] Error subiendo boleta combustible:", err);
       }
     }
@@ -464,6 +469,7 @@ export const useChecklistSync = ({
         d.scandocPdf = url;
         updateProgress('Documento');
       } catch (err) {
+        hasUploadErrors = true;
         console.error("[ERR-UPLOAD-PDF-01] Error subiendo PDF:", err);
       }
     }
@@ -475,6 +481,7 @@ export const useChecklistSync = ({
         d.guiaDespachoPdf = url;
         updateProgress('Guía Despacho');
       } catch (err) {
+        hasUploadErrors = true;
         console.error("[ERR-UPLOAD-GUIA-01] Error subiendo Guía:", err);
       }
     }
@@ -488,6 +495,7 @@ export const useChecklistSync = ({
             uploadedDamages[zoneId] = { ...dmg, photo: url };
             updateProgress(`daño ${zoneId.toUpperCase()}`);
           } catch (err) {
+            hasUploadErrors = true;
             console.error(`[ERR-UPLOAD-DAMAGE-${zoneId.toUpperCase()}] Error subiendo foto daño ${zoneId}:`, err);
           }
         }
@@ -499,11 +507,11 @@ export const useChecklistSync = ({
     d.docsPhotos = uploadedDocsPhotos;
 
     if (totalFiles > 0 && setUploadProgress) {
-      setUploadProgress({ active: true, current: totalFiles, total: totalFiles, text: '¡Sincronizado!' });
+      setUploadProgress({ active: true, current: totalFiles, total: totalFiles, text: hasUploadErrors ? 'Sincronizado con advertencias' : '¡Sincronizado!' });
       setTimeout(() => setUploadProgress({ active: false, current: 0, total: 0, text: '' }), 1000);
     }
 
-    return d;
+    return { finalData: d, hasUploadErrors };
   };
 
   const checkIsExpired = (dateStr) => {

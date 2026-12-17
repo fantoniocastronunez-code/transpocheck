@@ -6,7 +6,8 @@ import {
   Settings, Hash, Building2, Briefcase, FileText, Download, Smartphone,
   FlaskConical, Loader2, FileSpreadsheet, Trash2
 } from 'lucide-react';
-import { formatMoney, copyTextToClipboard, getAssignableDrivers } from '../../utils/helpers';
+import { formatMoney, copyTextToClipboard, getAssignableDrivers, getLocalDateString, normalizeVehicleTypeSlug } from '../../utils/helpers';
+import { authFetch } from '../../utils/apiClient';
 import { getPlatformConfig } from '../../utils/platformConfig';
 
 // Helper para limpiar y procesar montos numéricos desde CSV (soporta $, puntos de miles, comas, etc.)
@@ -434,7 +435,7 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
   const [showAcceptModal, setShowAcceptModal] = useState(false);
   const [acceptQuoteData, setAcceptQuoteData] = useState(null);
   const [jobDetails, setJobDetails] = useState({
-    scheduledDate: new Date().toISOString().split('T')[0],
+    scheduledDate: getLocalDateString(),
     assignedDriver: ''
   });
 
@@ -1084,33 +1085,27 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
     setQuoteData(prev => ({ ...prev, [name]: value }));
   };
 
-  // Consultar precio sugerido a la IA (Gemini)
+  // Consultar precio sugerido a la IA (vía proxy autenticado del servidor)
   const fetchFuelPriceWithAI = async () => {
     setIsFetchingFuel(true);
     try {
-      const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY;
-      const prompt = "Busca en internet el precio promedio actual del litro de petróleo Diésel en Chile para este mes. Responde ÚNICAMENTE con el número entero exacto, sin puntos, sin comas y sin texto adicional. Por ejemplo: 1280";
-
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
+      const res = await authFetch('/api/fuel-price', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }]
-        })
+        body: JSON.stringify({})
       });
 
       const data = await res.json();
+      if (!res.ok) {
+        return showAlert(`⚠️ ${data?.error || '[ERR-AI-FUEL-02] No se pudo consultar el precio del combustible.'}`);
+      }
 
-      if (data.candidates && data.candidates.length > 0) {
-        const respuestaTexto = data.candidates[0].content.parts[0].text;
-        const precioLimpio = parseInt(respuestaTexto.replace(/[^0-9]/g, ''), 10);
-
-        if (!isNaN(precioLimpio) && precioLimpio > 500 && precioLimpio < 2500) {
-          setQuoteData(prev => ({ ...prev, fuelPrice: precioLimpio }));
-          showAlert(`🤖 IA Gemini: Precio sugerido actualizado a $${precioLimpio}/L.`);
-        } else {
-          showAlert("⚠️ [ERR-AI-FUEL-02] La IA respondió con un formato no procesable.");
-        }
+      const precioLimpio = parseInt(data?.fuelPrice, 10);
+      if (!isNaN(precioLimpio) && precioLimpio > 500 && precioLimpio < 2500) {
+        setQuoteData(prev => ({ ...prev, fuelPrice: precioLimpio }));
+        showAlert(`🤖 IA Gemini: Precio sugerido actualizado a $${precioLimpio}/L.`);
+      } else {
+        showAlert("⚠️ [ERR-AI-FUEL-02] La IA respondió con un formato no procesable.");
       }
     } catch (err) {
       console.error("[ERR-AI-FUEL-01]", err);
@@ -1160,18 +1155,23 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
   };
 
   // Guardar Cotización en Modo Simplificado (Celular)
-  const handleSaveSimpleQuote = async (e) => {
+  const handleSaveSimpleQuote = async (e, options = {}) => {
     if (e && e.preventDefault) e.preventDefault();
+    const { statusOverride = null, openShareModal = true } = options;
+
     if (!quoteData.client?.trim()) {
-      return showAlert("⚠️ [ERR-SIMPLE-VAL-01] Selecciona la Empresa Cliente.");
+      showAlert("⚠️ [ERR-SIMPLE-VAL-01] Selecciona la Empresa Cliente.");
+      return null;
     }
     const amountVal = parseFloat(simpleData.amount);
     if (!amountVal || amountVal <= 0) {
-      return showAlert("⚠️ [ERR-SIMPLE-VAL-02] Ingresa el monto a cobrar por el traslado.");
+      showAlert("⚠️ [ERR-SIMPLE-VAL-02] Ingresa el monto a cobrar por el traslado.");
+      return null;
     }
     const { items: normalizedItems, error: itemsError } = normalizeExtraItems(extraItems);
     if (itemsError) {
-      return showAlert(itemsError);
+      showAlert(itemsError);
+      return null;
     }
 
     setIsGeneratingQuote(true);
@@ -1213,19 +1213,22 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
         addIva: isAddIva,
         quoteNumber: correlativoFinal,
         isTest,
-        status: isTest ? 'prueba' : 'pendiente',
+        status: isTest ? 'prueba' : (statusOverride || 'pendiente'),
         isImported: false,
-        createdAt: Date.now(),
-        createdBy: currentUserEmail || '',
+        updatedAt: Date.now(),
         mode: 'simple'
       };
 
       let quoteId = editingQuoteId;
       if (editingQuoteId) {
-        await updateDoc(doc(db, 'quotes', editingQuoteId), { ...payload, updatedAt: Date.now() });
+        await updateDoc(doc(db, 'quotes', editingQuoteId), payload);
         setEditingQuoteId(null);
       } else {
-        const docRef = await addDoc(collection(db, 'quotes'), payload);
+        const docRef = await addDoc(collection(db, 'quotes'), {
+          ...payload,
+          createdAt: Date.now(),
+          createdBy: currentUserEmail || ''
+        });
         quoteId = docRef.id;
 
         // Avanzar contador de correlativo SOLO si NO fue de prueba y fue automático
@@ -1243,14 +1246,15 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
       }
 
       const savedQuoteObj = { id: quoteId, ...payload };
-      showAlert(isTest
-        ? `🧪 Cotización de prueba ${correlativoFinal} generada (sin alterar correlativo oficial).`
-        : `✅ Cotización ${correlativoFinal} generada exitosamente.`
-      );
-
-      // Abrir modal de compartir de inmediato con la cotización creada
-      setCreatedQuoteToShare(savedQuoteObj);
-      setShowShareSuccessModal(true);
+      if (openShareModal) {
+        showAlert(isTest
+          ? `🧪 Cotización de prueba ${correlativoFinal} generada (sin alterar correlativo oficial).`
+          : `✅ Cotización ${correlativoFinal} generada exitosamente.`
+        );
+        // Abrir modal de compartir de inmediato con la cotización creada
+        setCreatedQuoteToShare(savedQuoteObj);
+        setShowShareSuccessModal(true);
+      }
 
       // Limpiar datos dinámicos
       setQuoteData(prev => ({
@@ -1263,23 +1267,27 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
       }));
       setSimpleData(prev => ({ ...prev, amount: '' }));
       setExtraItems([]);
+      return savedQuoteObj;
 
     } catch (err) {
       console.error("[ERR-SIMPLE-SAVE-01]", err);
       showAlert("❌ [ERR-SIMPLE-SAVE-01] Error al generar la cotización simplificada.");
+      return null;
     } finally {
       setIsGeneratingQuote(false);
     }
   };
 
   // Guardar o Actualizar Cotización en Modo Calculadora Detallada
-  const handleSaveQuoteStatus = async (status = 'pendiente') => {
+  const handleSaveQuoteStatus = async (status = 'pendiente', openShareAfterSave = false) => {
     if (!quoteData.client || !quoteData.origin || !quoteData.destination) {
-      return showAlert("⚠️ [ERR-QUOTE-VAL-01] Faltan datos obligatorios (Cliente, Origen y Destino).");
+      showAlert("⚠️ [ERR-QUOTE-VAL-01] Faltan datos obligatorios (Cliente, Origen y Destino).");
+      return null;
     }
     const { items: normalizedItems, error: itemsError } = normalizeExtraItems(extraItems);
     if (itemsError) {
-      return showAlert(itemsError);
+      showAlert(itemsError);
+      return null;
     }
     setIsSavingStatus(status);
     try {
@@ -1316,10 +1324,12 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
       let quoteId = editingQuoteId;
       if (editingQuoteId) {
         await updateDoc(doc(db, 'quotes', editingQuoteId), payload);
-        showAlert(isTest
-          ? `🧪 Cotización de prueba ${correlativoFinal} actualizada.`
-          : `✅ Cotización ${correlativoFinal} actualizada [${status.toUpperCase()}].`
-        );
+        if (!openShareAfterSave) {
+          showAlert(isTest
+            ? `🧪 Cotización de prueba ${correlativoFinal} actualizada.`
+            : `✅ Cotización ${correlativoFinal} actualizada [${status.toUpperCase()}].`
+          );
+        }
         setEditingQuoteId(null);
       } else {
         const docRef = await addDoc(collection(db, 'quotes'), {
@@ -1342,19 +1352,26 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
           }
         }
 
-        showAlert(isTest
-          ? `🧪 Cotización de prueba ${correlativoFinal} guardada (sin alterar correlativo oficial).`
-          : `✅ Cotización ${correlativoFinal} guardada [${status.toUpperCase()}].`
-        );
+        if (!openShareAfterSave) {
+          showAlert(isTest
+            ? `🧪 Cotización de prueba ${correlativoFinal} guardada (sin alterar correlativo oficial).`
+            : `✅ Cotización ${correlativoFinal} guardada [${status.toUpperCase()}].`
+          );
+        }
         setQuoteData(prev => ({ ...prev, quoteNumber: '' }));
       }
 
       const savedQuoteObj = { id: quoteId, ...payload };
       setCreatedQuoteToShare(savedQuoteObj);
+      if (openShareAfterSave) {
+        setShowShareSuccessModal(true);
+      }
+      return savedQuoteObj;
 
     } catch (err) {
       console.error("[ERR-QUOTE-SAVE-01]", err);
       showAlert("❌ [ERR-QUOTE-SAVE-01] Error al guardar cotización.");
+      return null;
     } finally {
       setIsSavingStatus(null);
     }
@@ -1362,8 +1379,17 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
 
   // Aprobar Cotización y Crear Traslado Automáticamente
   const handleApproveQuote = async () => {
+    if (isTestQuote) {
+      return showAlert("⚠️ [ERR-QUOTE-APPROVE-TEST-01] No puedes convertir una cotización de prueba en un traslado real. Desactiva 'Cotización de prueba' primero.");
+    }
     if (!quoteData.client) {
       return showAlert("⚠️ [ERR-QUOTE-APPROVE-VAL-01] Selecciona una empresa cliente.");
+    }
+    if (quoteMode === 'simple' && (!parseFloat(simpleData.amount) || parseFloat(simpleData.amount) <= 0)) {
+      return showAlert("⚠️ [ERR-SIMPLE-VAL-02] Ingresa el monto a cobrar por el traslado.");
+    }
+    if (quoteMode !== 'simple' && (!quoteData.origin || !quoteData.destination)) {
+      return showAlert("⚠️ [ERR-QUOTE-VAL-01] Faltan datos obligatorios (Cliente, Origen y Destino).");
     }
     const { items: normalizedItems, error: itemsError } = normalizeExtraItems(extraItems);
     if (itemsError) {
@@ -1371,49 +1397,54 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
     }
 
     const currentPrice = quoteMode === 'simple' ? simpleFinal : finalPrice;
-    const correlativo = quoteData.quoteNumber?.trim() || formatCorrelativeNumber(correlativeConfig);
+    const quoteSnapshot = { ...quoteData };
+    const correlativo = quoteSnapshot.quoteNumber?.trim() || formatCorrelativeNumber(correlativeConfig);
     const extrasNote = formatExtraItemsJobNote(normalizedItems);
 
     showConfirm(`¿Aprobar cotización ${correlativo} por ${formatMoney(currentPrice)} y generar el traslado automáticamente?`, async () => {
       setIsApprovingQuote(true);
       try {
-        const matchedOrigin = directoryList.find(d => d.placeName.toLowerCase() === (quoteData.origin || '').toLowerCase());
-        const matchedDest = directoryList.find(d => d.placeName.toLowerCase() === (quoteData.destination || '').toLowerCase());
+        const savedQuote = quoteMode === 'simple'
+          ? await handleSaveSimpleQuote(null, { statusOverride: 'aceptada', openShareModal: false })
+          : await handleSaveQuoteStatus('aceptada');
+
+        if (!savedQuote) return;
+
+        const matchedOrigin = directoryList.find(d => d.placeName.toLowerCase() === (quoteSnapshot.origin || '').toLowerCase());
+        const matchedDest = directoryList.find(d => d.placeName.toLowerCase() === (quoteSnapshot.destination || '').toLowerCase());
+        const finalCorrelative = savedQuote.quoteNumber || correlativo;
+        const roundedPrice = Math.round(currentPrice || 0);
 
         const newJob = {
-          client: quoteData.client || '',
-          clientRut: quoteData.clientRut || '',
-          clientAddress: quoteData.clientAddress || '',
-          origin: quoteData.origin || 'Por definir',
-          destination: quoteData.destination || 'Por definir',
-          originContactName: matchedOrigin?.contactName || quoteData.clientContact || '',
-          originContactPhone: matchedOrigin?.contactPhone || quoteData.clientPhone || '',
-          originAddress: matchedOrigin?.address || quoteData.clientAddress || '',
+          client: quoteSnapshot.client || '',
+          clientRut: quoteSnapshot.clientRut || '',
+          clientAddress: quoteSnapshot.clientAddress || '',
+          origin: quoteSnapshot.origin || 'Por definir',
+          destination: quoteSnapshot.destination || 'Por definir',
+          originContactName: matchedOrigin?.contactName || quoteSnapshot.clientContact || '',
+          originContactPhone: matchedOrigin?.contactPhone || quoteSnapshot.clientPhone || '',
+          originAddress: matchedOrigin?.address || quoteSnapshot.clientAddress || '',
           destContactName: matchedDest?.contactName || '',
           destContactPhone: matchedDest?.contactPhone || '',
           destAddress: matchedDest?.address || '',
-          description: `(Cotización ${correlativo}) ${quoteData.description || 'Traslado logístico'}${extrasNote}`,
-          brand: quoteData.brand || 'Por definir',
-          model: quoteData.model || '',
-          vehicleType: quoteData.vehicleType || 'Auto / SUV',
-          plate: quoteData.plateOrVin || 'S/N',
+          description: `(Cotización ${finalCorrelative}) ${quoteSnapshot.description || 'Traslado logístico'}${extrasNote}`,
+          brand: quoteSnapshot.brand || 'Por definir',
+          model: quoteSnapshot.model || '',
+          vehicleType: normalizeVehicleTypeSlug(quoteSnapshot.vehicleType),
+          plate: quoteSnapshot.plateOrVin || 'S/N',
+          operationMode: 'traslado',
           tripType: 'traslado',
+          quoteId: savedQuote.id || '',
           status: 'pending',
           createdAt: Date.now(),
-          scheduledDate: new Date().toISOString().split('T')[0],
-          quotedPrice: Math.round(currentPrice || 0),
-          price: Math.round(currentPrice || 0),
+          scheduledDate: getLocalDateString(),
+          companyPrice: roundedPrice,
+          quotedPrice: roundedPrice,
+          price: roundedPrice,
           requestedBy: currentUserEmail || ''
         };
 
         await addDoc(collection(db, 'transport_jobs'), newJob);
-
-        if (quoteMode === 'simple') {
-          await handleSaveSimpleQuote();
-        } else {
-          await handleSaveQuoteStatus('aceptada');
-        }
-
         showAlert("✅ ¡Cotización aprobada! El traslado se ha enviado al Monitor de Trabajos.");
       } catch (error) {
         console.error("[ERR-QUOTE-APPROVE-01]", error);
@@ -1428,10 +1459,16 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
   const handleConfirmAcceptQuote = async (e) => {
     e.preventDefault();
     if (!acceptQuoteData) return;
+    if (acceptQuoteData.isTest) {
+      return showAlert("⚠️ [ERR-QUOTE-ACCEPT-TEST-01] Una cotización de prueba no puede convertirse en traslado real.");
+    }
+    if (!acceptQuoteData.id) {
+      return showAlert("⚠️ [ERR-QUOTE-ACCEPT-ID-01] La cotización debe estar guardada antes de generar un traslado.");
+    }
 
     setIsApprovingQuote(true);
     try {
-      await updateDoc(doc(db, 'quotes', acceptQuoteData.id), { status: 'aceptada' });
+      await updateDoc(doc(db, 'quotes', acceptQuoteData.id), { status: 'aceptada', updatedAt: Date.now() });
 
       const matchedOrigin = directoryList?.find(d => d.placeName.toLowerCase() === (acceptQuoteData.origin || '').toLowerCase());
       const matchedDest = directoryList?.find(d => d.placeName.toLowerCase() === (acceptQuoteData.destination || '').toLowerCase());
@@ -1440,6 +1477,7 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
       const assignedEmails = selectedDriverObj ? [selectedDriverObj.email] : [];
       const acceptedExtras = getValidExtraItems(acceptQuoteData.extraItems);
       const acceptedExtrasNote = formatExtraItemsJobNote(acceptedExtras);
+      const roundedPrice = Math.round(acceptQuoteData.finalPrice || 0);
 
       const newJob = {
         client: acceptQuoteData.client || '',
@@ -1455,16 +1493,19 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
         description: `(Cotización ${acceptQuoteData.quoteNumber || 'S/N'}) ${acceptQuoteData.description || 'Traslado logístico'}${acceptedExtrasNote}`,
         brand: acceptQuoteData.brand || 'Por definir',
         model: acceptQuoteData.model || '',
-        vehicleType: acceptQuoteData.vehicleType || 'Auto / SUV',
+        vehicleType: normalizeVehicleTypeSlug(acceptQuoteData.vehicleType),
         plate: acceptQuoteData.plateOrVin || 'S/N',
+        operationMode: 'traslado',
         tripType: 'traslado',
+        quoteId: acceptQuoteData.id,
         status: 'pending',
         assignedDriver: jobDetails.assignedDriver || '',
         assignedEmails: assignedEmails,
         createdAt: Date.now(),
-        scheduledDate: jobDetails.scheduledDate || new Date().toISOString().split('T')[0],
-        quotedPrice: Math.round(acceptQuoteData.finalPrice || 0),
-        price: Math.round(acceptQuoteData.finalPrice || 0),
+        scheduledDate: jobDetails.scheduledDate || getLocalDateString(),
+        companyPrice: roundedPrice,
+        quotedPrice: roundedPrice,
+        price: roundedPrice,
         requestedBy: currentUserEmail || ''
       };
 
@@ -1473,7 +1514,7 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
 
       setShowAcceptModal(false);
       setAcceptQuoteData(null);
-      setJobDetails({ scheduledDate: new Date().toISOString().split('T')[0], assignedDriver: '' });
+      setJobDetails({ scheduledDate: getLocalDateString(), assignedDriver: '' });
     } catch (error) {
       console.error("[ERR-QUOTE-ACCEPT-01]", error);
       showAlert("❌ [ERR-QUOTE-ACCEPT-01] Hubo un error al generar el traslado.");
@@ -3102,22 +3143,7 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
               <button
                 type="button"
                 disabled={isSavingStatus !== null || isApprovingQuote}
-                onClick={() => {
-                  const { items: normalizedItems, error: itemsError } = normalizeExtraItems(extraItems);
-                  if (itemsError) {
-                    return showAlert(itemsError);
-                  }
-                  setCreatedQuoteToShare({
-                    ...quoteData,
-                    baseNetPrice,
-                    extraItems: normalizedItems,
-                    netPrice,
-                    ivaAmount,
-                    finalPrice,
-                    quoteNumber: quoteData.quoteNumber || formatCorrelativeNumber(correlativeConfig)
-                  });
-                  setShowShareSuccessModal(true);
-                }}
+                onClick={() => handleSaveQuoteStatus('pendiente', true)}
                 className="w-full bg-blue-600 hover:bg-blue-700 text-white font-black py-4 rounded-2xl transition-colors shadow-md shadow-blue-200 dark:shadow-none flex items-center justify-center gap-2 text-sm disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <Send className="w-5 h-5" /> Enviar Cotización
@@ -3503,17 +3529,19 @@ export default function QuotesView({ db, customClients = [], vehicles = [], dire
               >
                 Cerrar
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowShareSuccessModal(false);
-                  setAcceptQuoteData(createdQuoteToShare);
-                  setShowAcceptModal(true);
-                }}
-                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors"
-              >
-                Crear Traslado
-              </button>
+              {!createdQuoteToShare.isTest && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowShareSuccessModal(false);
+                    setAcceptQuoteData(createdQuoteToShare);
+                    setShowAcceptModal(true);
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors"
+                >
+                  Crear Traslado
+                </button>
+              )}
             </div>
           </div>
         </div>

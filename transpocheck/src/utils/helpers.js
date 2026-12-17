@@ -13,6 +13,75 @@ export const formatDateDisplay = (dateString) => {
   return `${d}/${m}/${y}`;
 };
 
+/** Retorna fecha local YYYY-MM-DD (evita salto de día UTC tras las 20:00/21:00 en Chile). */
+export const getLocalDateString = (dateOrTimestamp = new Date()) => {
+  const d = dateOrTimestamp instanceof Date ? dateOrTimestamp : new Date(dateOrTimestamp);
+  if (isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const TRUCK_CATEGORIES = new Set([
+  'camion',
+  'camion_simple',
+  'camion_doble',
+  'camion_doble_cabina',
+  'camion_2ejes',
+  'camion_3ejes',
+  'camion_4ejes',
+  'camion_8x4'
+]);
+
+const VEHICLE_TYPE_DISPLAY_TO_SLUG = {
+  'auto / suv': 'auto',
+  'auto': 'auto',
+  'camioneta': 'camioneta',
+  'furgón pequeño': 'furgon_pequeno',
+  'furgon pequeno': 'furgon_pequeno',
+  'furgon_pequeno': 'furgon_pequeno',
+  'furgón grande': 'furgon_grande',
+  'furgon grande': 'furgon_grande',
+  'furgon_grande': 'furgon_grande',
+  'camión simple': 'camion',
+  'camion simple': 'camion',
+  'camion_simple': 'camion',
+  'camion': 'camion',
+  'camión doble cabina': 'camion_doble',
+  'camion doble cabina': 'camion_doble',
+  'camion_doble_cabina': 'camion_doble',
+  'camion_doble': 'camion_doble',
+  'camión (2 ejes traseros)': 'camion_2ejes',
+  'camion (2 ejes traseros)': 'camion_2ejes',
+  'camion_2ejes': 'camion_2ejes',
+  'camión (3 ejes traseros)': 'camion_3ejes',
+  'camion (3 ejes traseros)': 'camion_3ejes',
+  'camion_3ejes': 'camion_3ejes',
+  'camión rigid (8x4)': 'camion_8x4',
+  'camión rígido (8x4)': 'camion_8x4',
+  'camion rigid (8x4)': 'camion_8x4',
+  'camion rigido (8x4)': 'camion_8x4',
+  'camion_8x4': 'camion_8x4',
+  'carro arrastre': 'carro_arrastre',
+  'carro_arrastre': 'carro_arrastre',
+  'maquinaria': 'maquinaria'
+};
+
+/** Normaliza etiquetas visibles o slugs antiguos de categoría al slug canónico de Firestore/UI. */
+export const normalizeVehicleTypeSlug = (vehicleType, fallback = 'auto') => {
+  const norm = String(vehicleType || '').trim().toLowerCase();
+  if (!norm) return fallback;
+  return VEHICLE_TYPE_DISPLAY_TO_SLUG[norm] || norm;
+};
+
+/** Determina si una categoría corresponde a camión (excluye 'camioneta'). */
+export const isTruckCategory = (vehicleType) => {
+  const norm = normalizeVehicleTypeSlug(vehicleType, '');
+  if (!norm || norm === 'camioneta') return false;
+  return TRUCK_CATEGORIES.has(norm);
+};
+
 export const getVehicleIdentifierLabel = (val) => {
   const cleanVal = val || '';
   if (cleanVal.length === 17) return `VIN: ${cleanVal}`;

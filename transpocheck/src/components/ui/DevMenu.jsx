@@ -8,6 +8,13 @@ export const DevMenu = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [cameraConfig, setCameraConfig] = useState({ isOpen: false, title: '' });
 
+  const [toastMsg, setToastMsg] = useState(null);
+
+  const showLocalToast = (msg) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3000);
+  };
+
   const testPhotoPopup = () => {
     const evt = new CustomEvent('openFullScreenImage', {
       detail: {
@@ -26,7 +33,7 @@ export const DevMenu = () => {
   };
 
   const testLocalBroadcast = () => {
-    alert("Para probar el popup de broadcast, puedes activar el anuncio desde el menú de Administrador.");
+    showLocalToast("Para probar el popup de broadcast, activa el anuncio desde el menú de Administrador.");
   };
 
   return (
@@ -101,10 +108,16 @@ export const DevMenu = () => {
           onClose={() => setCameraConfig({ isOpen: false, title: '' })}
           onCapture={() => {
             setCameraConfig({ isOpen: false, title: '' });
-            alert("Foto tomada con éxito (Prueba)");
+            showLocalToast("Foto tomada con éxito (Prueba)");
           }}
         />
       ) : null}
+
+      {toastMsg && (
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[9999] bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-lg border border-slate-700">
+          {toastMsg}
+        </div>
+      )}
     </>
   );
 };

@@ -1,8 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { updateDoc, doc, addDoc, collection, getDocs, query, where, increment } from 'firebase/firestore';
-import { X, CheckCircle, Plus, AlertCircle, Star, Clock } from 'lucide-react';
+import { X, CheckCircle, Plus, AlertCircle, Star, Clock, Camera, FileUp } from 'lucide-react';
 import CustomClientSelector from '../ui/CustomClientSelector';
-import { safeStorageSetJson, getAssignableDrivers, formatMoney, getLatestPrtRejectionForVehicle, getPrtDeadlineInfo, getPrtDeadlineBadgeClass, toLocalYmd } from '../../utils/helpers';
+import { safeStorageSetJson, getAssignableDrivers, formatMoney, getLatestPrtRejectionForVehicle, getPrtDeadlineInfo, getPrtDeadlineBadgeClass, toLocalYmd, getLocalDateString } from '../../utils/helpers';
+import { authFetch } from '../../utils/apiClient';
 import Tesseract from 'tesseract.js';
 import * as pdfjsLib from 'pdfjs-dist';
 import InAppCamera from '../ui/InAppCamera';
@@ -118,7 +119,8 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
   const [description, setDescription] = useState(jobToEdit?.description || (draft?.description || ''));
   const [waypoints, setWaypoints] = useState(jobToEdit?.waypoints || (draft?.waypoints || []));
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalDateString();
+  const ocrFileInputRef = useRef(null);
 
   // NUEVO: Autoguardado Silencioso (Motor de Memoria)
   useEffect(() => {
@@ -351,8 +353,8 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
 
       showAlert("✅ ¡Documento analizado! Datos autocompletados.");
     } catch (err) {
-      console.error("Error Leyendo Documento:", err);
-      showAlert(`❌ Hubo un error procesando el archivo: ${err.message || 'Intente nuevamente'}`);
+      console.error("[ERR-JOB-OCR-01] Error Leyendo Documento:", err);
+      showAlert(`❌ [ERR-JOB-OCR-01] Hubo un error procesando el archivo: ${err.message || 'Intente nuevamente'}`);
     } finally {
       if (fileOrEvent && fileOrEvent.target) fileOrEvent.target.value = null; // Limpiar el input
     }
@@ -392,6 +394,15 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
         }
     }
 
+    if (operationMode === 'traslado') {
+      const hasSingleVehicleData = Boolean(
+        plate.trim() || vin.trim() || (brand.trim() && model.trim())
+      );
+      if ((jobToEdit || multiVehicles.length === 0) && !hasSingleVehicleData) {
+        return showAlert("❌ [ERR-JOB-VEHICLE-01] Ingresa la Patente, el VIN o Marca y Modelo del vehículo.");
+      }
+    }
+
     setIsSubmitting(true);
     const selectedDriverIds = formData.getAll('assignedDriverId');
     
@@ -399,7 +410,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
     
     if (selectedDriverIds.length === 0 && !cleanSpotEmail) {
         setIsSubmitting(false);
-        return showAlert("❌ Debes seleccionar al menos un conductor de tu plantilla o ingresar un correo externo.");
+        return showAlert("❌ [ERR-JOB-DRIVER-01] Debes seleccionar al menos un conductor de tu plantilla o ingresar un correo externo.");
     }
 
     const assignedDriversList = drivers.filter(d => selectedDriverIds.includes(d.id));
@@ -581,22 +592,13 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
        }
     }
 
-    // MAGIA UX: CIERRE INMEDIATO
-    showAlert("⏳ Creando y asignando traslado...");
-    
-    // NUEVO: Si estamos creando uno nuevo y fue exitoso, destruimos el borrador
-    if (!jobToEdit) {
-      localStorage.removeItem('app_newJobDraft');
-    }
+    showAlert("⏳ Guardando y asignando traslado...");
 
-    if (jobToEdit && onCancelEdit) onCancelEdit();
-    else onSuccess();
-    
     // Abrimos el registro en la cola global
     const taskName = jobToEdit ? `Actualizando ${plate || brand || 'Traslado'}` : `Creando ${plate || brand || 'Traslado'}`;
     const syncTask = pushSyncTask ? pushSyncTask(taskName) : { finish:()=>{}, error:()=>{} };
 
-    // BURBUJA ASÍNCRONA (Segundo Plano)
+    // Procesar guardado antes de destruir borrador local o cerrar pantalla
     (async () => {
       try {
         // --- 1. DETERMINAR PRECIO PREDEFINIDO DEL CLIENTE ---
@@ -676,6 +678,7 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
                 currentJobData.isChassisCab = v.isChassisCab !== undefined ? v.isChassisCab : isChassisCab;
             }
 
+            let savedJobId = jobToEdit?.id || 'N/A';
             if (jobToEdit) {
                await updateDoc(doc(db, 'transport_jobs', jobToEdit.id), currentJobData);
             } else {
@@ -683,7 +686,8 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
                currentJobData.createdAt = Date.now() + index; // ID de tiempo único
                currentJobData.checklist = null;
                currentJobData.createdBy = myDriver?.name || user?.displayName || user?.email || 'Admin';
-               await addDoc(collection(db, 'transport_jobs'), currentJobData);
+               const docRef = await addDoc(collection(db, 'transport_jobs'), currentJobData);
+               savedJobId = docRef.id;
             }
             
             if (operationMode === 'traslado' && (vPlate || vVin) && !jobToEdit) {
@@ -708,30 +712,37 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
                 }
             }
             
-            return { currentJobData, vPlate, vVin, vBrand, vModel };
+            return { savedJobId, currentJobData, vPlate, vVin, vBrand, vModel };
         });
 
         // Esperamos a que TODOS se guarden en Firebase en paralelo
         const processedJobs = await Promise.all(savePromises);
 
-        // 2. DISPARAR NOTIFICACIONES EN SEGUNDO PLANO
-        processedJobs.forEach(({ currentJobData, vPlate, vVin, vBrand, vModel }) => {
+        // Solo destruimos borrador local y cerramos tras confirmar persistencia en Firestore
+        if (!jobToEdit) {
+          localStorage.removeItem('app_newJobDraft');
+        }
+        if (jobToEdit && onCancelEdit) onCancelEdit();
+        else onSuccess();
+
+        // 2. DISPARAR NOTIFICACIONES EN SEGUNDO PLANO CON ID REAL
+        processedJobs.forEach(({ savedJobId, currentJobData, vPlate, vVin, vBrand, vModel }) => {
             const driverTokens = assignedDriversList.map(d => d.fcmToken).filter(token => token);
             if (driverTokens.length > 0) {
               const pushTitle = jobToEdit ? (isUrgent ? "🚨 URGENTE: Trabajo Actualizado" : "🔄 Trabajo Actualizado") : (operationMode === 'servicio' ? (isUrgent ? "🚨 URGENTE: Nuevo Servicio" : "🛠️ ¡Nuevo Servicio Asignado!") : (isUrgent ? "🚨 URGENTE: Nuevo Traslado" : "📍 ¡Nuevo Traslado Asignado!"));
               const pushBody = operationMode === 'servicio' ? `Tarea: ${description}\nLugar: ${currentJobData.origin}` : `Vehículo: ${vBrand} ${vModel} (${vPlate || 'S/N'})\nDesde: ${currentJobData.origin}`;
-              fetch('/api/send-notification', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tokens: driverTokens, title: pushTitle, body: pushBody }) }).catch(()=>{});
+              authFetch('/api/send-notification', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tokens: driverTokens, title: pushTitle, body: pushBody }) }).catch(()=>{});
             }
 
             const driverEmails = assignedDriversList.map(d => d.email).filter(e => e);
             if (driverEmails.length > 0) {
-               fetch('/api/notify-driver', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ emails: driverEmails, isEdit: !!jobToEdit, isService: operationMode === 'servicio', jobDetails: { client: currentJobData.client || 'Sin cliente', origin: currentJobData.origin, destination: currentJobData.destination || '', date: currentJobData.scheduledDate, plate: vPlate || vVin || currentJobData.associatedPlate || 'S/N', vehicle: operationMode === 'servicio' ? (currentJobData.description || 'Servicio en Terreno') : (`${vBrand} ${vModel}`.trim() || 'N/A'), description: description || '' } }) }).catch(()=>{});
+               authFetch('/api/notify-driver', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ emails: driverEmails, isEdit: !!jobToEdit, isService: operationMode === 'servicio', jobDetails: { client: currentJobData.client || 'Sin cliente', origin: currentJobData.origin, destination: currentJobData.destination || '', date: currentJobData.scheduledDate, plate: vPlate || vVin || currentJobData.associatedPlate || 'S/N', vehicle: operationMode === 'servicio' ? (currentJobData.description || 'Servicio en Terreno') : (`${vBrand} ${vModel}`.trim() || 'N/A'), description: description || '' } }) }).catch(()=>{});
             }
             
             if (!jobToEdit && clientRecord) {
                 const notifs = clientRecord.notifications || { creado: false };
                 if (notifs.creado && clientRecord.email) {
-                   fetch('/api/notify-client', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: clientRecord.email, clientName: clientRecord.name, type: 'creado', jobDetails: { id: 'N/A', driverName: 'Buscando conductor...', vehicle: operationMode === 'servicio' ? (currentJobData.description || 'Servicio en Terreno') : (`${vBrand} ${vModel}`.trim() || 'Vehículo'), plate: vPlate || vVin || currentJobData.associatedPlate || 'S/N', origin: currentJobData.origin || 'Origen', destination: currentJobData.destination || 'Destino' } }) }).catch(()=>{});
+                   authFetch('/api/notify-client', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: clientRecord.email, clientName: clientRecord.name, type: 'creado', jobDetails: { id: savedJobId, driverName: 'Buscando conductor...', vehicle: operationMode === 'servicio' ? (currentJobData.description || 'Servicio en Terreno') : (`${vBrand} ${vModel}`.trim() || 'Vehículo'), plate: vPlate || vVin || currentJobData.associatedPlate || 'S/N', origin: currentJobData.origin || 'Origen', destination: currentJobData.destination || 'Destino' } }) }).catch(()=>{});
                 }
             }
         });
@@ -745,9 +756,9 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
         }, 500);
         
       } catch (error) { 
-        console.error(error); 
+        console.error("[ERR-JOB-SAVE-01]", error); 
         syncTask.error("Error de conexión");
-        showAlert("❌ Hubo un error al guardar el traslado.");
+        showAlert(`❌ [ERR-JOB-SAVE-01] Hubo un error al guardar el traslado: ${error.message || 'Error de conexión'}`);
       } finally {
         setIsSubmitting(false);
       }
@@ -784,46 +795,44 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
           setDirectoryList(prev => prev.filter(d => d.id !== dirItem.id));
           showAlert(`✅ "${optName}" eliminado del directorio.`);
        } catch {
-          showAlert("❌ Error al eliminar el destino.");
+          showAlert("❌ [ERR-DEL-DEST-01] Error al eliminar el destino.");
        }
     } else {
-       showAlert(`❌ "${optName}" no se puede eliminar (es un cliente predefinido).`);
+       showAlert(`❌ [ERR-DEL-DEST-02] "${optName}" no se puede eliminar (es un cliente predefinido).`);
     }
   };
 
   const handleDeleteBrandOption = async (optName) => {
-    const isConfirmed = await showConfirmDialog(`¿Estás seguro que deseas eliminar la marca "${optName}" de las sugerencias?`, "Eliminar Marca");
+    const catalogToDelete = (vehicleModels || []).filter(vm => vm.brand?.toUpperCase().trim() === optName.toUpperCase().trim());
+    if (catalogToDelete.length === 0) {
+      return showAlert(`ℹ️ La marca "${optName}" proviene del historial de vehículos y no del catálogo editable.`);
+    }
+    const isConfirmed = await showConfirmDialog(`¿Estás seguro que deseas eliminar la marca "${optName}" del catálogo de sugerencias?`, "Eliminar Marca");
     if (!isConfirmed) return;
     try {
-       const { updateDoc, doc, deleteField, deleteDoc } = await import('firebase/firestore');
-       const toUpdate = vehicles.filter(v => v.brand?.toUpperCase().trim() === optName.toUpperCase().trim());
-       for(let v of toUpdate) {
-          await updateDoc(doc(db, 'vehicles', v.id), { brand: deleteField() });
-       }
-       const catalogToDelete = (vehicleModels || []).filter(vm => vm.brand?.toUpperCase().trim() === optName.toUpperCase().trim());
-       for (let vm of catalogToDelete) {
+       const { doc, deleteDoc } = await import('firebase/firestore');
+       for (const vm of catalogToDelete) {
           await deleteDoc(doc(db, 'vehicle_models', vm.id));
        }
-       showAlert(`✅ Marca "${optName}" eliminada de las sugerencias.`);
+       showAlert(`✅ Marca "${optName}" eliminada del catálogo.`);
     } catch {
        showAlert("❌ [ERR-DEL-BRAND-01] Error al eliminar la marca.");
     }
   };
 
   const handleDeleteModelOption = async (optName) => {
-    const isConfirmed = await showConfirmDialog(`¿Estás seguro que deseas eliminar el modelo "${optName}" de las sugerencias?`, "Eliminar Modelo");
+    const catalogToDelete = (vehicleModels || []).filter(vm => vm.model?.toUpperCase().trim() === optName.toUpperCase().trim() && (!brand || vm.brand?.toUpperCase().trim() === brand.toUpperCase().trim()));
+    if (catalogToDelete.length === 0) {
+      return showAlert(`ℹ️ El modelo "${optName}" proviene del historial de vehículos y no del catálogo editable.`);
+    }
+    const isConfirmed = await showConfirmDialog(`¿Estás seguro que deseas eliminar el modelo "${optName}" del catálogo de sugerencias?`, "Eliminar Modelo");
     if (!isConfirmed) return;
     try {
-       const { updateDoc, doc, deleteField, deleteDoc } = await import('firebase/firestore');
-       const toUpdate = vehicles.filter(v => v.model?.toUpperCase().trim() === optName.toUpperCase().trim());
-       for(let v of toUpdate) {
-          await updateDoc(doc(db, 'vehicles', v.id), { model: deleteField() });
-       }
-       const catalogToDelete = (vehicleModels || []).filter(vm => vm.model?.toUpperCase().trim() === optName.toUpperCase().trim() && (!brand || vm.brand?.toUpperCase().trim() === brand.toUpperCase().trim()));
-       for (let vm of catalogToDelete) {
+       const { doc, deleteDoc } = await import('firebase/firestore');
+       for (const vm of catalogToDelete) {
           await deleteDoc(doc(db, 'vehicle_models', vm.id));
        }
-       showAlert(`✅ Modelo "${optName}" eliminado de las sugerencias.`);
+       showAlert(`✅ Modelo "${optName}" eliminado del catálogo.`);
     } catch {
        showAlert("❌ [ERR-DEL-MODEL-01] Error al eliminar el modelo.");
     }
@@ -1255,6 +1264,29 @@ export default function NewJobForm({ jobToEdit, onCancelEdit, allClientsList, ve
                               {vehicleFoundStatus === 'found' && !isSearchingVehicle && <span className="text-xs font-black text-green-400">· ¡Encontrado en tu historial!</span>}
                             </div>
                          </div>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <input
+                          ref={ocrFileInputRef}
+                          type="file"
+                          accept="image/*,application/pdf"
+                          onChange={handleOcrUpload}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCameraConfig({ isOpen: true })}
+                          className="px-3 py-2 rounded-xl bg-sky-50 dark:bg-sky-900/30 hover:bg-sky-100 dark:hover:bg-sky-900/50 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Camera className="w-3.5 h-3.5" /> Escanear Guía
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => ocrFileInputRef.current?.click()}
+                          className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <FileUp className="w-3.5 h-3.5" /> Subir PDF/Foto
+                        </button>
                       </div>
                     </div>
 

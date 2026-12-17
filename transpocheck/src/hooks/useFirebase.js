@@ -128,6 +128,7 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
     manage_vehicles: true,
     manage_directory: true,
     manage_tolls: true,
+    manage_rt: true,
     manage_equipment: true,
     manage_expenses: true,
     manage_stats: true,
@@ -295,6 +296,12 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
   // Efecto 5: Lectura de Base de Datos en Tiempo Real (Ultra-Optimizado con caché local persistente)
   useEffect(() => {
     if (!user) return;
+
+    // Si es sesión anónima (ClientSignView) o Custom Token de Portal Cliente (sin email),
+    // no suscribimos colecciones internas del equipo.
+    if (user.isAnonymous || !actualUserEmail) {
+      return;
+    }
     
     const isDriverMode = !isRealAdmin || (activeRole === 'driver' && simulatedDriverEmail);
     const unsubs = [];
@@ -433,13 +440,15 @@ export function useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAler
     unsubs.push(unsubClients);
 
     return () => { unsubs.forEach(u => { if (typeof u === 'function') u(); }); };
-  }, [user, currentUserEmail, isRealAdmin, jobLimit, activeRole, simulatedDriverEmail]);
+  }, [user, actualUserEmail, currentUserEmail, isRealAdmin, jobLimit, activeRole, simulatedDriverEmail]);
 
   return {
     user, actualUserEmail, currentUserEmail, isRealAdmin, isSuperAdmin, isQuoter, isPartTime,
     adminPermissions,
     jobs, drivers, expenses, vehicles, customClients, vehicleModels,
-    broadcast, dataLoaded, notificationsEnabled,
+    broadcast,
+    dataLoaded: dataLoaded || Boolean(user && (user.isAnonymous || !actualUserEmail)),
+    notificationsEnabled,
     requestNotificationPermission
   };
 }

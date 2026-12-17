@@ -85,6 +85,8 @@ export default function ConfigClients({ customClients, db, showAlert, showConfir
       const apellido = fd.get('apellido').trim();
       const fullName = `${nombre} ${apellido}`.trim();
       const email = fd.get('correo').trim().toLowerCase();
+      const rawPin = String(fd.get('contactPin') || '').trim();
+      const contactPin = rawPin.length >= 4 ? rawPin : '0000';
       const companySelection = fd.get('empresa');
       
       try {
@@ -94,7 +96,7 @@ export default function ConfigClients({ customClients, db, showAlert, showConfir
                 name: newCompanyName,
                 email: email,
                 contactName: fullName,
-                contactPin: '0000',
+                contactPin: contactPin,
                 notifications: clientNotifs,
                 enableNotifications: Object.values(clientNotifs).some(v=>v),
                 logo: clientLogo,
@@ -117,16 +119,17 @@ export default function ConfigClients({ customClients, db, showAlert, showConfir
                 if (idx !== -1) {
                    emails[idx] = email;
                    names[idx] = fullName;
+                   pins[idx] = contactPin;
                 } else {
                    emails.push(email);
                    names.push(fullName);
-                   pins.push('0000');
+                   pins.push(contactPin);
                 }
              } else {
-                if (emails.includes(email)) return showAlert("Este correo ya existe en esta empresa.");
+                if (emails.includes(email)) return showAlert("⚠️ [ERR-CLIENTS-DUP-01] Este correo ya existe en esta empresa.");
                 emails.push(email);
                 names.push(fullName);
-                pins.push('0000');
+                pins.push(contactPin);
              }
              
              await updateDoc(doc(db, 'clients', company.id), {
@@ -178,10 +181,10 @@ export default function ConfigClients({ customClients, db, showAlert, showConfir
           }
 
           setEditingProfile(null);
-          showAlert("Perfil y tarifas guardadas exitosamente.");
+          showAlert("✅ Perfil y tarifas guardadas exitosamente.");
       } catch (err) {
-          console.error(err);
-          showAlert("❌ Error al guardar el perfil.");
+          console.error("[ERR-CLIENTS-SAVE-01]", err);
+          showAlert(`❌ [ERR-CLIENTS-SAVE-01] Error al guardar el perfil: ${err.message || 'Intente nuevamente'}`);
       }
   };
 
@@ -240,8 +243,9 @@ export default function ConfigClients({ customClients, db, showAlert, showConfir
                        </div>
                     </div>
                     
-                    <div className="pt-3 border-t border-slate-200 dark:border-slate-700 flex justify-between items-center pl-2">
+                    <div className="pt-3 border-t border-slate-200 dark:border-slate-700 flex justify-between items-center pl-2 gap-2">
                        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 truncate flex items-center gap-1.5"><div className="w-5 h-5 bg-slate-200 dark:bg-slate-700 rounded flex items-center justify-center shrink-0"><User className="w-3 h-3 text-slate-500 dark:text-slate-400"/></div> <span className="truncate">{profile.email}</span></span>
+                       <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 shrink-0">PIN: {profile.pin || '0000'}</span>
                     </div>
                  </div>
               ))}
@@ -295,9 +299,15 @@ export default function ConfigClients({ customClients, db, showAlert, showConfir
                     <label className="text-[11px] font-black uppercase text-slate-400 mb-1.5 block tracking-wider ml-1">Apellido</label>
                     <input name="apellido" defaultValue={editingProfile !== 'NEW' ? editingProfile.apellido : ''} placeholder="Ej. Pérez" required autoComplete="off" autoCorrect="off" spellCheck="false" autoCapitalize="words" className="w-full bg-slate-50 dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 p-3.5 rounded-xl text-sm font-bold text-slate-800 dark:text-slate-200 outline-none focus:border-blue-500 focus:bg-white dark:focus:bg-slate-800 transition-colors shadow-sm"/>
                  </div>
-                 <div className="sm:col-span-2">
-                    <label className="text-[11px] font-black uppercase text-slate-400 mb-1.5 block tracking-wider ml-1">Correo Electrónico (Acceso)</label>
-                    <input id="correoInput" name="correo" type="email" defaultValue={editingProfile !== 'NEW' ? editingProfile.email : ''} placeholder="catalina@empresa.com" required autoComplete="off" autoCorrect="off" spellCheck="false" autoCapitalize="none" className="w-full bg-slate-50 dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 p-3.5 rounded-xl text-sm font-bold text-slate-800 dark:text-slate-200 outline-none focus:border-blue-500 focus:bg-white dark:focus:bg-slate-800 transition-colors shadow-sm"/>
+                 <div className="sm:col-span-2 grid sm:grid-cols-3 gap-4">
+                    <div className="sm:col-span-2">
+                       <label className="text-[11px] font-black uppercase text-slate-400 mb-1.5 block tracking-wider ml-1">Correo Electrónico (Acceso)</label>
+                       <input id="correoInput" name="correo" type="email" defaultValue={editingProfile !== 'NEW' ? editingProfile.email : ''} placeholder="catalina@empresa.com" required autoComplete="off" autoCorrect="off" spellCheck="false" autoCapitalize="none" className="w-full bg-slate-50 dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 p-3.5 rounded-xl text-sm font-bold text-slate-800 dark:text-slate-200 outline-none focus:border-blue-500 focus:bg-white dark:focus:bg-slate-800 transition-colors shadow-sm"/>
+                    </div>
+                    <div>
+                       <label className="text-[11px] font-black uppercase text-slate-400 mb-1.5 block tracking-wider ml-1">PIN Portal (4-8 dígitos)</label>
+                       <input name="contactPin" type="text" inputMode="numeric" minLength="4" maxLength="12" defaultValue={editingProfile !== 'NEW' ? (editingProfile.pin || '0000') : '0000'} placeholder="0000" required autoComplete="off" className="w-full bg-slate-50 dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 p-3.5 rounded-xl text-sm font-mono font-bold text-slate-800 dark:text-slate-200 outline-none focus:border-blue-500 focus:bg-white dark:focus:bg-slate-800 transition-colors shadow-sm"/>
+                    </div>
                  </div>
               </div>
            </div>

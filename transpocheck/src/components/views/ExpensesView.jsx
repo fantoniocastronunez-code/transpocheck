@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
-import { updateDoc, doc, addDoc, collection, deleteDoc } from 'firebase/firestore';
+import { doc, addDoc, collection, deleteDoc, runTransaction, writeBatch } from 'firebase/firestore';
 import {
   Wallet, ArrowUpCircle, ArrowDownCircle, CheckCircle,
   Clock, X, Edit2, Trash2, Camera, Receipt, ClipboardList, FileSpreadsheet
 } from 'lucide-react';
-import { formatMoney, resizeImage, isQuoterProfile } from '../../utils/helpers';
+import { formatMoney, resizeImage, isQuoterProfile, getLocalDateString } from '../../utils/helpers';
+import { authFetch } from '../../utils/apiClient';
 import InAppCamera from '../ui/InAppCamera';
 import TripExpensesView from './TripExpensesView';
 
@@ -25,33 +26,51 @@ const TransactionIcon = ({ type, historyOnly = false }) => {
 const EditExpenseModal = ({ expense, onClose, isAdminView, drivers, db, showAlert }) => {
   const handleUpdateSubmit = async (e) => {
     e.preventDefault();
-    if (!isAdminView && expense.type === 'assignment') { showAlert("[ERR-EXP-EDIT-01] No puedes modificar una asignación."); return onClose(); }
+    if (!isAdminView) {
+      showAlert("⚠️ [ERR-EXP-EDIT-01] Solo un administrador puede modificar movimientos financieros.");
+      return onClose();
+    }
     const newAmount = Number(e.target.amount.value);
+    if (!newAmount || isNaN(newAmount) || newAmount <= 0) {
+      return showAlert("⚠️ [ERR-EXP-EDIT-03] Ingresa un monto válido mayor a $0.");
+    }
     const newDetail = e.target.detail.value;
     const historyOnly = isHistoryOnlyExpense(expense);
 
     try {
       let newlyDeducted = historyOnly ? 0 : newAmount;
-      const driverSnapshot = drivers.find(d => d.id === expense.driverId);
-      let currentDriverBalance = driverSnapshot ? (driverSnapshot.balance || 0) : 0;
+      let currentDriverBalance = 0;
 
-      if (driverSnapshot && !historyOnly) {
-        if (expense.type === 'assignment') {
-          const amountDiff = newAmount - expense.amount;
-          currentDriverBalance += amountDiff;
-        } else if (expense.type === 'expense' || expense.type === 'return') {
-          let oldDeducted = expense.deductedAmount !== undefined ? expense.deductedAmount : expense.amount;
+      await runTransaction(db, async (tx) => {
+        const expRef = doc(db, 'expenses', expense.id);
+        const expSnap = await tx.get(expRef);
+        if (!expSnap.exists()) throw new Error('EXPENSE_NOT_FOUND');
 
-          currentDriverBalance += oldDeducted;
-          currentDriverBalance -= newAmount;
-          newlyDeducted = newAmount;
+        const freshExp = expSnap.data();
+        const freshHistoryOnly = isHistoryOnlyExpense(freshExp);
+        newlyDeducted = freshHistoryOnly ? 0 : newAmount;
+
+        if (freshExp.driverId && !freshHistoryOnly) {
+          const driverRef = doc(db, 'drivers', freshExp.driverId);
+          const driverSnap = await tx.get(driverRef);
+          if (driverSnap.exists()) {
+            currentDriverBalance = Number(driverSnap.data().balance) || 0;
+            if (freshExp.type === 'assignment') {
+              currentDriverBalance += (newAmount - Number(freshExp.amount || 0));
+            } else if (freshExp.type === 'expense' || freshExp.type === 'return') {
+              const oldDeducted = freshExp.deductedAmount !== undefined ? Number(freshExp.deductedAmount) : Number(freshExp.amount || 0);
+              currentDriverBalance = currentDriverBalance + oldDeducted - newAmount;
+              newlyDeducted = newAmount;
+            }
+            tx.update(driverRef, { balance: currentDriverBalance });
+          }
         }
-        await updateDoc(doc(db, 'drivers', expense.driverId), { balance: currentDriverBalance });
-      }
-      await updateDoc(doc(db, 'expenses', expense.id), { amount: newAmount, detail: newDetail, deductedAmount: newlyDeducted });
+        tx.update(expRef, { amount: newAmount, detail: newDetail, deductedAmount: newlyDeducted });
+      });
 
+      const driverSnapshot = drivers.find(d => d.id === expense.driverId);
       if (!historyOnly && driverSnapshot && driverSnapshot.notifications && driverSnapshot.notifications.modificacion) {
-        fetch('/api/notify-finance', {
+        authFetch('/api/notify-finance', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -66,8 +85,12 @@ const EditExpenseModal = ({ expense, onClose, isAdminView, drivers, db, showAler
         }).catch(err => console.warn("Aviso de modificación falló:", err));
       }
 
-      showAlert("Registro actualizado."); onClose();
-    } catch (error) { console.error(error); showAlert("Error actualizando."); }
+      showAlert("✅ Registro actualizado.");
+      onClose();
+    } catch (error) {
+      console.error("[ERR-EXP-EDIT-02]", error);
+      showAlert(`❌ Error al actualizar registro [ERR-EXP-EDIT-02]: ${error.message === 'EXPENSE_NOT_FOUND' ? 'El movimiento ya no existe.' : (error.message || 'Error de conexión')}`);
+    }
   };
 
   return (
@@ -172,25 +195,48 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
     }
 
     let newBalance = currentBalance;
-    let deductedAmount = amount;
-
-    if (type === 'assignment') {
-      newBalance = currentBalance + amount;
-    } else if (type === 'expense') {
-      newBalance = currentBalance - amount;
-    }
+    const deductedAmount = amount;
 
     try {
-      // 8. INTERFAZ OPTIMISTA: Quitamos los 'await' para que Firebase lo resuelva en segundo plano
-      updateDoc(doc(db, 'drivers', driverId), { balance: newBalance });
-      addDoc(collection(db, 'expenses'), { driverId, driverEmail: dEmail, driverName: dName, type, amount, detail: detailString, jobId: assocJobId, deductedAmount, receiptImage, createdAt: Date.now() });
+      await runTransaction(db, async (tx) => {
+        const driverRef = doc(db, 'drivers', driverId);
+        const driverSnap = await tx.get(driverRef);
+        const serverBalance = driverSnap.exists() ? (Number(driverSnap.data().balance) || 0) : currentBalance;
+
+        if (!isAdminView && type === 'expense' && (serverBalance <= 0 || amount > serverBalance)) {
+          throw new Error(`INSUFFICIENT_BALANCE:${serverBalance}`);
+        }
+
+        if (type === 'assignment') {
+          newBalance = serverBalance + amount;
+        } else if (type === 'expense') {
+          newBalance = serverBalance - amount;
+        } else {
+          newBalance = serverBalance;
+        }
+
+        tx.update(driverRef, { balance: newBalance });
+        const expRef = doc(collection(db, 'expenses'));
+        tx.set(expRef, {
+          driverId,
+          driverEmail: dEmail,
+          driverName: dName,
+          type,
+          amount,
+          detail: detailString,
+          jobId: assocJobId,
+          deductedAmount,
+          receiptImage,
+          createdAt: Date.now()
+        });
+      });
 
       // --- NUEVO: NOTIFICACIÓN POR CORREO AL CONDUCTOR ---
       const targetDriver = drivers.find(d => d.id === driverId);
       if (targetDriver && targetDriver.notifications) {
         const notifType = type === 'assignment' ? 'asignacion' : 'nuevo_monto';
         if (targetDriver.notifications[notifType]) {
-          fetch('/api/notify-finance', {
+          authFetch('/api/notify-finance', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -210,8 +256,13 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
       if (!isAdminView) setExpenseReceipt(null);
       showAlert(type === 'assignment' ? "✅ Fondo asignado correctamente." : "✅ Gasto registrado exitosamente.");
     } catch (err) {
-      console.error("[ERR-EXP-SAVE-01]", err);
-      showAlert(`❌ Error al registrar gasto [ERR-EXP-SAVE-01]: ${err.message || 'Error de conexión'}`);
+      if (String(err?.message || '').startsWith('INSUFFICIENT_BALANCE:')) {
+        const srvBal = Number(String(err.message).split(':')[1]) || 0;
+        showAlert(`[ERR-EXP-01] Saldo insuficiente. Tienes ${formatMoney(srvBal)}. Solicita asignación de dinero al administrador para registrar este gasto.`);
+      } else {
+        console.error("[ERR-EXP-SAVE-01]", err);
+        showAlert(`❌ Error al registrar gasto [ERR-EXP-SAVE-01]: ${err.message || 'Error de conexión'}`);
+      }
     } finally {
       setTimeout(() => setIsSubmitting(false), 300);
     }
@@ -226,14 +277,22 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
     if (isSubmittingReturn) return;
     setIsSubmittingReturn(true);
 
-    let det = returnMethod === 'efectivo' ? 'Rendición en Efectivo (En revisión)' : 'Rendición de Vuelto (En revisión)';
+    const det = returnMethod === 'efectivo' ? 'Rendición en Efectivo (En revisión)' : 'Rendición de Vuelto (En revisión)';
 
     try {
-      // Interfaz Optimista: Sin await en la base de datos
-      addDoc(collection(db, 'expenses'), { driverId: myDriver.id, driverEmail: myDriver.email, driverName: myDriver.name, type: 'pending_return', amount: myDriver.balance, detail: det, receiptImage: returnReceipt, createdAt: Date.now() });
+      await addDoc(collection(db, 'expenses'), {
+        driverId: myDriver.id,
+        driverEmail: myDriver.email,
+        driverName: myDriver.name,
+        type: 'pending_return',
+        amount: myDriver.balance,
+        detail: det,
+        receiptImage: returnReceipt,
+        createdAt: Date.now()
+      });
 
       // Disparamos el correo al administrador en segundo plano
-      fetch('/api/notify-admin', {
+      authFetch('/api/notify-admin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -246,7 +305,7 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
 
       // --- NUEVO: COPIA AL CORREO DEL CONDUCTOR (RENDICIÓN PENDIENTE) ---
       if (myDriver.notifications && myDriver.notifications.rendicion_pendiente) {
-        fetch('/api/notify-finance', {
+        authFetch('/api/notify-finance', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -262,8 +321,8 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
 
       setIsReturnOpen(false); setReturnReceipt(null); showAlert("✅ Rendición enviada. Esperando validación de Admin.");
     } catch (e) {
-      console.error("Error enviando rendición:", e);
-      showAlert("❌ Ocurrió un error al enviar la rendición [ERR-RETURN-02].");
+      console.error("[ERR-RETURN-02]", e);
+      showAlert(`❌ Ocurrió un error al enviar la rendición [ERR-RETURN-02]: ${e.message || 'Error de conexión'}`);
     }
     finally { setTimeout(() => setIsSubmittingReturn(false), 300); }
   };
@@ -271,17 +330,28 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
 
   const approveReturn = async (exp) => {
     try {
-      const d = drivers.find(x => x.id === exp.driverId);
       let newDriverBalance = 0;
-      if (d) {
-        newDriverBalance = Math.max(0, (d.balance || 0) - exp.amount);
-        await updateDoc(doc(db, 'drivers', d.id), { balance: newDriverBalance });
-      }
-      await updateDoc(doc(db, 'expenses', exp.id), { type: 'return', detail: 'Rendición Aprobada' });
+      await runTransaction(db, async (tx) => {
+        const expRef = doc(db, 'expenses', exp.id);
+        const expSnap = await tx.get(expRef);
+        if (!expSnap.exists() || expSnap.data().type !== 'pending_return') {
+          throw new Error('RETURN_ALREADY_PROCESSED');
+        }
+        if (exp.driverId) {
+          const driverRef = doc(db, 'drivers', exp.driverId);
+          const driverSnap = await tx.get(driverRef);
+          if (driverSnap.exists()) {
+            newDriverBalance = Math.max(0, (Number(driverSnap.data().balance) || 0) - Number(exp.amount || 0));
+            tx.update(driverRef, { balance: newDriverBalance });
+          }
+        }
+        tx.update(expRef, { type: 'return', detail: 'Rendición Aprobada' });
+      });
 
+      const d = drivers.find(x => x.id === exp.driverId);
       // --- NUEVO: NOTIFICAR APROBACIÓN AL CONDUCTOR ---
       if (d && d.notifications && d.notifications.nuevo_monto) {
-        fetch('/api/notify-finance', {
+        authFetch('/api/notify-finance', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -298,56 +368,90 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
 
       showAlert("✅ Rendición aprobada. El balance del conductor volvió a 0.");
     } catch (e) {
-      console.error("Error aprobando rendición:", e);
-      showAlert("❌ Error al aprobar la rendición [ERR-RETURN-03]. Revisa tu conexión.");
+      console.error("[ERR-RETURN-03]", e);
+      showAlert(`❌ Error al aprobar la rendición [ERR-RETURN-03]: ${e.message === 'RETURN_ALREADY_PROCESSED' ? 'Esta rendición ya fue procesada o cancelada.' : 'Revisa tu conexión.'}`);
     }
   };
 
   const delExp = (exp) => {
-    if (!isAdminView && exp.type === 'assignment') return showAlert("[ERR-EXP-DEL-01] No posees permisos para eliminar asignaciones.");
+    if (!isAdminView) return showAlert("⚠️ [ERR-EXP-DEL-01] Solo un administrador puede eliminar movimientos registrados.");
     const historyOnly = isHistoryOnlyExpense(exp);
     const confirmMsg = historyOnly
       ? "¿Eliminar este registro del historial? No afectará el saldo de la billetera."
       : "¿Eliminar registro financiero? El saldo se recalculará.";
     showConfirm(confirmMsg, async () => {
       try {
-        if (!historyOnly) {
-          const d = drivers.find(x => x.id === exp.driverId);
-          if (d) {
-            let amountToRestore = exp.type === 'assignment' ? -exp.amount : (exp.deductedAmount !== undefined ? exp.deductedAmount : exp.amount);
-            await updateDoc(doc(db, 'drivers', d.id), { balance: (d.balance || 0) + amountToRestore });
+        await runTransaction(db, async (tx) => {
+          const expRef = doc(db, 'expenses', exp.id);
+          const expSnap = await tx.get(expRef);
+          if (!expSnap.exists()) throw new Error('EXPENSE_NOT_FOUND');
+
+          const freshExp = expSnap.data();
+          const freshHistoryOnly = isHistoryOnlyExpense(freshExp);
+          let driverSnap = null;
+          let driverRef = null;
+          if (!freshHistoryOnly && freshExp.driverId) {
+            driverRef = doc(db, 'drivers', freshExp.driverId);
+            driverSnap = await tx.get(driverRef);
           }
-        }
-        await deleteDoc(doc(db, 'expenses', exp.id));
+
+          tx.delete(expRef);
+
+          if (!freshHistoryOnly && driverSnap && driverSnap.exists()) {
+            const amountToRestore = freshExp.type === 'assignment'
+              ? -Number(freshExp.amount || 0)
+              : (freshExp.deductedAmount !== undefined ? Number(freshExp.deductedAmount) : Number(freshExp.amount || 0));
+            const currentSrvBalance = Number(driverSnap.data().balance) || 0;
+            tx.update(driverRef, { balance: currentSrvBalance + amountToRestore });
+          }
+        });
         showAlert(historyOnly ? "✅ Registro eliminado del historial." : "✅ Registro eliminado y saldo recalculado.");
       } catch (e) {
-        console.error("Error eliminando registro:", e);
-        showAlert("❌ Error al eliminar el registro financiero [ERR-EXP-DEL-02].");
+        console.error("[ERR-EXP-DEL-02]", e);
+        showAlert(`❌ Error al eliminar el registro financiero [ERR-EXP-DEL-02]: ${e.message === 'EXPENSE_NOT_FOUND' ? 'El movimiento ya fue eliminado.' : (e.message || 'Error de conexión')}`);
       }
     });
   };
 
   const resetBalance = (d) => {
-    if (!d.balance || d.balance === 0) return showAlert("El saldo de este conductor ya es $0.");
+    if (!d.balance || d.balance === 0) return showAlert("⚠️ [ERR-EXP-RESET-01] El saldo de este conductor ya es $0.");
     showConfirm(`¿Confirmas realizar un corte de caja? El saldo de ${d.name} quedará en $0 y se creará un registro de ajuste automático.`, async () => {
       try {
-        const type = d.balance > 0 ? 'expense' : 'assignment'; // Restamos si hay saldo a favor, sumamos si está en negativo
-        const amount = Math.abs(d.balance);
-        const detailString = "Corte de Caja (Reinicio a $0 por Administrador)";
+        await runTransaction(db, async (tx) => {
+          const driverRef = doc(db, 'drivers', d.id);
+          const driverSnap = await tx.get(driverRef);
+          const serverBalance = driverSnap.exists() ? (Number(driverSnap.data().balance) || 0) : Number(d.balance || 0);
+          if (serverBalance === 0) throw new Error('ALREADY_ZERO');
 
-        await updateDoc(doc(db, 'drivers', d.id), { balance: 0 });
-        await addDoc(collection(db, 'expenses'), { driverId: d.id, driverEmail: d.email, driverName: d.name, type, amount, detail: detailString, jobId: '', deductedAmount: amount, createdAt: Date.now() });
+          const type = serverBalance > 0 ? 'expense' : 'assignment';
+          const amount = Math.abs(serverBalance);
+          const detailString = "Corte de Caja (Reinicio a $0 por Administrador)";
 
-        showAlert(`Saldo de ${d.name} reiniciado correctamente a $0.`);
+          tx.update(driverRef, { balance: 0 });
+          const expRef = doc(collection(db, 'expenses'));
+          tx.set(expRef, {
+            driverId: d.id,
+            driverEmail: d.email,
+            driverName: d.name,
+            type,
+            amount,
+            detail: detailString,
+            jobId: '',
+            deductedAmount: amount,
+            createdAt: Date.now()
+          });
+        });
+
+        showAlert(`✅ Saldo de ${d.name} reiniciado correctamente a $0.`);
       } catch (e) {
-        console.error(e);
-        showAlert("Error al reiniciar el saldo a $0.");
+        console.error("[ERR-EXP-RESET-02]", e);
+        showAlert(`❌ Error al reiniciar el saldo a $0 [ERR-EXP-RESET-02]: ${e.message === 'ALREADY_ZERO' ? 'El saldo ya era $0.' : (e.message || 'Error de conexión')}`);
       }
     });
   };
 
   const exportAndClearExpenses = async () => {
-    if (expenses.length === 0) return showAlert("No hay movimientos para exportar.");
+    if (expenses.length === 0) return showAlert("⚠️ [ERR-EXP-EXPORT-01] No hay movimientos para exportar.");
     showConfirm("⚠️ ATENCIÓN: Esto descargará el historial en Excel (CSV) y luego BORRARÁ todos los registros de gastos, dejando los saldos en $0. ¿Estás completamente seguro?", async () => {
       try {
         setIsSubmitting(true);
@@ -369,29 +473,36 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
 
         // 2. Descargar el archivo
         const blob = new Blob(["\uFEFF", csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
-        link.href = URL.createObjectURL(blob);
-        link.download = `Historial_Viaticos_${new Date().toLocaleDateString().replace(/\//g, '-')}.csv`;
+        link.href = url;
+        link.download = `Historial_Viaticos_${getLocalDateString()}.csv`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-        // 3. Limpiar Base de Datos (Eliminar gastos masivamente)
-        for (const exp of expenses) {
-          await deleteDoc(doc(db, 'expenses', exp.id));
-        }
+        // 3. Limpiar Base de Datos y reiniciar saldos usando writeBatch en lotes de <= 400 operaciones
+        const operations = [
+          ...expenses.map(exp => ({ kind: 'delete', ref: doc(db, 'expenses', exp.id) })),
+          ...drivers
+            .filter(d => d.balance && d.balance !== 0)
+            .map(d => ({ kind: 'update', ref: doc(db, 'drivers', d.id), data: { balance: 0 } }))
+        ];
 
-        // 4. Reiniciar todos los saldos de conductores a $0
-        for (const d of drivers) {
-          if (d.balance && d.balance !== 0) {
-            await updateDoc(doc(db, 'drivers', d.id), { balance: 0 });
-          }
+        for (let i = 0; i < operations.length; i += 400) {
+          const batch = writeBatch(db);
+          operations.slice(i, i + 400).forEach(op => {
+            if (op.kind === 'delete') batch.delete(op.ref);
+            else batch.update(op.ref, op.data);
+          });
+          await batch.commit();
         }
 
         showAlert("✅ Historial exportado y sistema limpiado correctamente.");
       } catch (error) {
-        console.error(error);
-        showAlert("Error al exportar y limpiar el sistema.");
+        console.error("[ERR-EXP-EXPORT-02]", error);
+        showAlert(`❌ Error al exportar y limpiar el sistema [ERR-EXP-EXPORT-02]: ${error.message || 'Error de conexión'}`);
       } finally {
         setIsSubmitting(false);
       }
@@ -416,7 +527,7 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
     const amountPrefix = historyOnly ? '' : (exp.type === 'expense' ? '-' : '+');
     const canEditOrDelete = isAdminList
       ? exp.type !== 'pending_return'
-      : (exp.type !== 'assignment' && exp.type !== 'pending_return');
+      : false;
 
     return (
       <div
@@ -885,8 +996,9 @@ export default function ExpensesView({ role, drivers: rawDrivers, jobs, expenses
             const dataUrl = await resizeImage(f, 500, 0.4);
             if (cameraConfig.target === 'return') setReturnReceipt(dataUrl);
             else if (cameraConfig.target === 'expense') setExpenseReceipt(dataUrl);
-          } catch {
-            showAlert("Error procesando foto");
+          } catch (camErr) {
+            console.error("[ERR-EXP-CAM-01]", camErr);
+            showAlert("❌ Error procesando foto [ERR-EXP-CAM-01].");
           }
         }}
       />

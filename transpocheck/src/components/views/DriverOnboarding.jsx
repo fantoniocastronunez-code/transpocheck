@@ -4,7 +4,7 @@ import { User, Camera, CheckCircle } from 'lucide-react';
 import { resizeImage } from '../../utils/helpers';
 import InAppCamera from '../ui/InAppCamera';
 
-export default function DriverOnboarding({ driver, db, showAlert }) {
+export default function DriverOnboarding({ driver, db, showAlert, uploadImageToStorage }) {
   const [docs, setDocs] = useState({ 
     photo: driver.photo || null, 
     idFront: driver.idFront || null, 
@@ -13,17 +13,20 @@ export default function DriverOnboarding({ driver, db, showAlert }) {
     licenseBack: driver.licenseBack || null 
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [localError, setLocalError] = useState(null);
   const [cameraConfig, setCameraConfig] = useState({ isOpen: false, title: '', field: null });
 
   const handleUpload = async (file, field) => {
     if (!file) return;
+    setLocalError(null);
     try {
       const compressed = await resizeImage(file, 800, 0.5);
       setDocs(prev => ({ ...prev, [field]: compressed }));
     } catch (error) {
-      console.error("Error de imagen:", error);
-      if (showAlert) showAlert("❌ Error al procesar la imagen. Intente de nuevo.");
-      else alert("Error al procesar la imagen. Intente de nuevo.");
+      console.error("[ERR-ONBOARD-IMG-01] Error de imagen:", error);
+      const msg = "❌ [ERR-ONBOARD-IMG-01] Error al procesar la imagen. Intente de nuevo.";
+      if (showAlert) showAlert(msg);
+      else setLocalError(msg);
     }
   };
 
@@ -32,12 +35,23 @@ export default function DriverOnboarding({ driver, db, showAlert }) {
   const submitDocs = async () => {
     if (!isComplete) return;
     setIsSubmitting(true);
+    setLocalError(null);
     try {
-      await updateDoc(doc(db, 'drivers', driver.id), docs);
+      const finalDocs = { ...docs };
+      if (typeof uploadImageToStorage === 'function') {
+        for (const field of ['photo', 'idFront', 'idBack', 'licenseFront', 'licenseBack']) {
+          const val = finalDocs[field];
+          if (typeof val === 'string' && val.startsWith('data:image')) {
+            finalDocs[field] = await uploadImageToStorage(val, `drivers/${driver.id}`, `${field}_${Date.now()}.jpg`);
+          }
+        }
+      }
+      await updateDoc(doc(db, 'drivers', driver.id), finalDocs);
     } catch (error) {
-      console.error("Error guardando docs:", error);
-      if (showAlert) showAlert("❌ Error al guardar los documentos. Revisa tu conexión.");
-      else alert("Error guardando los documentos.");
+      console.error("[ERR-ONBOARD-SAVE-01] Error guardando docs:", error);
+      const msg = "❌ [ERR-ONBOARD-SAVE-01] Error al guardar los documentos. Revisa tu conexión.";
+      if (showAlert) showAlert(msg);
+      else setLocalError(msg);
       setIsSubmitting(false);
     }
   };
@@ -81,6 +95,11 @@ export default function DriverOnboarding({ driver, db, showAlert }) {
         </div>
 
         <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+           {localError && (
+             <div className="mb-3 p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-xs font-semibold text-red-700 dark:text-red-400">
+               {localError}
+             </div>
+           )}
            <button onClick={submitDocs} disabled={!isComplete || isSubmitting} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-black py-4 rounded-xl shadow-lg transition-all disabled:opacity-50 disabled:shadow-none flex justify-center items-center gap-2 text-lg">
               {isSubmitting ? 'Guardando Perfil...' : 'Comenzar a Trabajar'}
            </button>

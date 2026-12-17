@@ -96,7 +96,12 @@ const SHAPES = {
   'furgón grande': furgonGrandeShape,
   
   'camioneta': camionetaShape,
-  
+
+  'camion': heavyTruckShape,
+  'camion_simple': heavyTruckShape,
+  'camión simple': heavyTruckShape,
+
+  'camion_doble': camionDobleShape,
   'camion_doble_cabina': camionDobleShape,
   'camión doble cabina': camionDobleShape,
   

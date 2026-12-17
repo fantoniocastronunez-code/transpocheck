@@ -1,5 +1,6 @@
 import { Search, X, Camera, CheckCircle } from 'lucide-react';
 import { useChecklist } from '../ChecklistContext';
+import { isTruckCategory } from '../../../../utils/helpers';
 
 export const VehicleCroquis = ({ handlePhotoClick }) => {
   const { formData, setF, setFormData, saveDraftToIndexedDB, persistStoragePhoto } = useChecklist();
@@ -29,7 +30,7 @@ export const VehicleCroquis = ({ handlePhotoClick }) => {
                      formData.zoomZone === 'bl' ? 'scale-[1.8] origin-bottom-left z-50' :
                       'scale-[1.8] origin-bottom-right z-50'
             }`}
-          style={{ height: formData.vehicleType?.includes('camion') || formData.vehicleType === 'furgon_grande' || formData.vehicleType === 'carro_arrastre' || formData.vehicleType === 'maquinaria' ? '260px' : '220px' }}
+          style={{ height: isTruckCategory(formData.vehicleType) || formData.vehicleType === 'furgon_grande' || formData.vehicleType === 'carro_arrastre' || formData.vehicleType === 'maquinaria' ? '260px' : '220px' }}
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const x = ((e.clientX - rect.left) / rect.width) * 100;
@@ -332,7 +333,11 @@ export const VehicleCroquis = ({ handlePhotoClick }) => {
           {/* Pines de daño */}
           {(formData.detailPins || []).map(pin => (
             <div key={pin.id} onClick={() => handlePhotoClick(pin.id, 'Detalle del Daño')} className="absolute w-10 h-10 -ml-5 -mt-5 bg-red-600 rounded-full border-2 border-white dark:border-slate-800 shadow-md flex items-center justify-center z-50 cursor-pointer" style={{ left: `${pin.x}%`, top: `${pin.y}%` }}>
-              <img src={formData.photos[pin.id]} className="w-full h-full object-cover rounded-full opacity-90" alt="Detalle" />
+              {formData.photos?.[pin.id] ? (
+                <img src={formData.photos[pin.id]} className="w-full h-full object-cover rounded-full opacity-90" alt="Detalle" />
+              ) : (
+                <Camera className="w-4 h-4 text-white" />
+              )}
               <button type="button" onClick={(e) => {
                 e.stopPropagation();
                 if (setFormData) {
@@ -377,7 +382,7 @@ export const VehicleCroquis = ({ handlePhotoClick }) => {
                 )}
               </button>
 
-              {formData.vehicleType?.includes('camion') ? (
+              {isTruckCategory(formData.vehicleType) ? (
                 <>
                   <button type="button" onClick={(e) => { e.stopPropagation(); handlePhotoClick('left_cab', 'LAT. CABINA (PILOTO)'); }} 
                     className={`absolute top-[20%] -left-20 sm:-left-24 -translate-y-1/2 w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 flex flex-col items-center justify-center cursor-pointer shadow-xs overflow-hidden bg-white dark:bg-slate-900 transition-colors z-20 ${formData.photos.left_cab ? 'border-emerald-500' : 'border-dashed border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>

@@ -1,6 +1,6 @@
 
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { updateDoc, doc, deleteDoc, addDoc, collection, deleteField, getDocs, query, where } from 'firebase/firestore';
+import { updateDoc, doc, deleteDoc, addDoc, collection, deleteField, getDocs, query, where, runTransaction } from 'firebase/firestore';
 import { ref, uploadString, getDownloadURL, deleteObject } from 'firebase/storage';
 import { storage } from '../../firebase';
 import {
@@ -24,7 +24,8 @@ import HistoryModal from './JobsList/HistoryModal';
 import JobExpenseModal from './JobsList/JobExpenseModal';
 import ArrivalModal from './JobsList/ArrivalModal';
 import PickupModal from './JobsList/PickupModal';
-import { formatDateDisplay, analyzeJobStatus, generateStandardFileName, generateWhatsAppText, getRouteStr, resizeAndWatermarkImage, isTrailerVehicle, getRtFinalDestination, safeStorageSetJson, copyTextToClipboard, getAssignableDrivers } from '../../utils/helpers';
+import { formatDateDisplay, analyzeJobStatus, generateStandardFileName, generateWhatsAppText, getRouteStr, resizeAndWatermarkImage, isTrailerVehicle, getRtFinalDestination, safeStorageSetJson, copyTextToClipboard, getAssignableDrivers, getLocalDateString } from '../../utils/helpers';
+import { authFetch } from '../../utils/apiClient';
 import { getPlatformConfig } from '../../utils/platformConfig';
 import { purgeOrphanStoragePhotos, formatBytes } from '../../utils/storageMetrics';
 import { saveJobToMonthlyStatsBeforeDelete, getMonthKey, extractLightweightJob, calculateStatsFromLightweightJobs } from '../../utils/statsSync';
@@ -144,23 +145,23 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       if (!isServiceJob && !isTrailerJob) {
         if (!pickupPromptJob.photoOverrideApproved) {
           if (!pickupFuelPhoto) {
-            showAlert("Debe adjuntar la foto del medidor de combustible inicial.");
+            showAlert("⚠️ [ERR-PICKUP-01] Debe adjuntar la foto del medidor de combustible inicial.");
             setProcessingId(null);
             return;
           }
           if (pickupFuelLevel === undefined) {
-            showAlert("Debe indicar el nivel de combustible inicial.");
+            showAlert("⚠️ [ERR-PICKUP-02] Debe indicar el nivel de combustible inicial.");
             setProcessingId(null);
             return;
           }
           if (!pickupPhoto) {
-            showAlert("Debe adjuntar la foto del odómetro inicial.");
+            showAlert("⚠️ [ERR-PICKUP-03] Debe adjuntar la foto del odómetro inicial.");
             setProcessingId(null);
             return;
           }
         }
         if (!pickupMileage || pickupMileage.trim() === '') {
-          showAlert("Debe ingresar el kilometraje inicial.");
+          showAlert("⚠️ [ERR-PICKUP-04] Debe ingresar el kilometraje inicial.");
           setProcessingId(null);
           return;
         }
@@ -187,10 +188,6 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
         } catch (e) { console.error("[ERR-LOCAL-DRAFT-PICKUP-01]", e); }
       }
 
-      // Disparamos la subida en segundo plano (NO bloquea el popup)
-      if (pickupPhoto) uploadPopupPhotoBackground(pickupPhoto, pickupPromptJob.id, 'pickup_odo');
-      if (pickupFuelPhoto) uploadPopupPhotoBackground(pickupFuelPhoto, pickupPromptJob.id, 'pickup_fuel');
-
       const currentDraft = pickupPromptJob.draft?.formData || pickupPromptJob.checklist || {};
       const currentPhotos = currentDraft.photos || {};
 
@@ -200,11 +197,11 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
         fuelLevel: isTrailerJob ? null : (pickupFuelLevel !== undefined ? pickupFuelLevel : (currentDraft.fuelLevel ?? null))
       };
 
-      updatedDraft.photos = { ...currentPhotos };
-
-      // Mapeamos para que la ChecklistForm los encuentre (usamos false temporalmente mientras sube)
-      updatedDraft.photos.pickup_odo = false;
-      updatedDraft.photos.pickup_fuel = false;
+      updatedDraft.photos = {
+        ...currentPhotos,
+        pickup_odo: currentPhotos.pickup_odo || false,
+        pickup_fuel: currentPhotos.pickup_fuel || false
+      };
 
       const payload = {
         checklist: {
@@ -213,8 +210,8 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
           fuelLevel: isTrailerJob ? null : (pickupFuelLevel !== undefined ? pickupFuelLevel : (currentDraft.fuelLevel ?? null)),
           photos: {
             ...(pickupPromptJob.checklist?.photos || {}),
-            pickup_odo: false,
-            pickup_fuel: false
+            pickup_odo: pickupPromptJob.checklist?.photos?.pickup_odo || false,
+            pickup_fuel: pickupPromptJob.checklist?.photos?.pickup_fuel || false
           }
         },
         draft: {
@@ -224,6 +221,10 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       };
 
       await updateDoc(doc(db, 'transport_jobs', pickupPromptJob.id), JSON.parse(JSON.stringify(payload)));
+
+      // Disparamos la subida en segundo plano DESPUÉS de guardar payload para no sobreescribir URLs rápidas con false
+      if (pickupPhoto) uploadPopupPhotoBackground(pickupPhoto, pickupPromptJob.id, 'pickup_odo');
+      if (pickupFuelPhoto) uploadPopupPhotoBackground(pickupFuelPhoto, pickupPromptJob.id, 'pickup_fuel');
 
       const waitMins = pickupPromptJob.arrivedPickupAt ? Math.floor((Date.now() - pickupPromptJob.arrivedPickupAt) / 60000) : 0;
 
@@ -236,8 +237,8 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       setPickupFuelPhoto(null);
       setPickupFuelLevel(undefined);
     } catch (error) {
-      console.error(error);
-      showAlert("Error al procesar el inicio. [ERR-PICKUP-M]");
+      console.error("[ERR-PICKUP-M]", error);
+      showAlert("❌ Error al procesar el inicio [ERR-PICKUP-M].");
     } finally {
       setProcessingId(null);
     }
@@ -251,23 +252,23 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       if (!isServiceJob && !isTrailerJob) {
         if (!arrivalPromptJob.photoOverrideApproved) {
           if (!arrivalFuelPhoto) {
-            showAlert("Debe adjuntar la foto del medidor de combustible de forma obligatoria.");
+            showAlert("⚠️ [ERR-ARRIVAL-01] Debe adjuntar la foto del medidor de combustible de forma obligatoria.");
             setProcessingId(null);
             return;
           }
           if (arrivalFuelLevel === undefined) {
-            showAlert("Debe indicar el nivel de combustible de forma obligatoria.");
+            showAlert("⚠️ [ERR-ARRIVAL-02] Debe indicar el nivel de combustible de forma obligatoria.");
             setProcessingId(null);
             return;
           }
           if (!arrivalPhoto) {
-            showAlert("Debe adjuntar la foto del odómetro de forma obligatoria.");
+            showAlert("⚠️ [ERR-ARRIVAL-03] Debe adjuntar la foto del odómetro de forma obligatoria.");
             setProcessingId(null);
             return;
           }
         }
         if (!arrivalMileage || arrivalMileage.trim() === '') {
-          showAlert("Debe ingresar el kilometraje de forma obligatoria.");
+          showAlert("⚠️ [ERR-ARRIVAL-04] Debe ingresar el kilometraje de forma obligatoria.");
           setProcessingId(null);
           return;
         }
@@ -294,10 +295,6 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
         } catch (e) { console.error("[ERR-LOCAL-DRAFT-ARRIVAL-01]", e); }
       }
 
-      // Disparamos la subida en segundo plano
-      if (arrivalPhoto) uploadPopupPhotoBackground(arrivalPhoto, arrivalPromptJob.id, 'arrival_odo');
-      if (arrivalFuelPhoto) uploadPopupPhotoBackground(arrivalFuelPhoto, arrivalPromptJob.id, 'arrival_fuel');
-
       const currentDraft = arrivalPromptJob.draft?.formData || {};
       const currentPhotos = currentDraft.photos || {};
 
@@ -307,8 +304,8 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
         arrivalFuelLevel: isTrailerJob ? null : (arrivalFuelLevel !== undefined ? arrivalFuelLevel : (currentDraft.arrivalFuelLevel ?? null)),
         photos: {
           ...(currentPhotos || {}),
-          arrival_odo: false,
-          arrival_fuel: false
+          arrival_odo: currentPhotos.arrival_odo || false,
+          arrival_fuel: currentPhotos.arrival_fuel || false
         }
       };
 
@@ -319,8 +316,8 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
           arrivalFuelLevel: isTrailerJob ? null : (arrivalFuelLevel !== undefined ? arrivalFuelLevel : (currentDraft.arrivalFuelLevel ?? null)),
           photos: {
             ...(arrivalPromptJob.checklist?.photos || {}),
-            arrival_odo: false,
-            arrival_fuel: false
+            arrival_odo: arrivalPromptJob.checklist?.photos?.arrival_odo || false,
+            arrival_fuel: arrivalPromptJob.checklist?.photos?.arrival_fuel || false
           }
         },
         draft: {
@@ -331,9 +328,9 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
 
       await updateDoc(doc(db, 'transport_jobs', arrivalPromptJob.id), JSON.parse(JSON.stringify(payload)));
 
-      if (arrivalPromptJob.phase === 'prt_done') {
-        notifyClient(arrivalPromptJob, 'en_ruta_destino');
-      }
+      // Disparamos la subida en segundo plano DESPUÉS de guardar payload para no sobreescribir URLs rápidas con false
+      if (arrivalPhoto) uploadPopupPhotoBackground(arrivalPhoto, arrivalPromptJob.id, 'arrival_odo');
+      if (arrivalFuelPhoto) uploadPopupPhotoBackground(arrivalFuelPhoto, arrivalPromptJob.id, 'arrival_fuel');
 
       setProcessingId(null); // Unlock so updatePhase can run
       await updatePhase(arrivalPromptJob, 'arrived_destination');
@@ -342,9 +339,10 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       setArrivalMileage('');
       setArrivalPhoto(null);
       setArrivalFuelPhoto(null);
+      setArrivalFuelLevel(undefined);
     } catch (e) {
-      console.error(e);
-      showAlert("❌ Error al guardar datos de llegada.");
+      console.error("[ERR-ARRIVAL-05]", e);
+      showAlert("❌ Error al guardar datos de llegada [ERR-ARRIVAL-05].");
     } finally {
       setProcessingId(null);
     }
@@ -355,10 +353,15 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       setProcessingId('photo-override');
       await updateDoc(doc(db, 'transport_jobs', job.id), { photoOverrideRequested: true });
       showAlert("✅ Permiso solicitado. Avisa al administrador.");
-      setArrivalPromptJob(prev => ({ ...prev, photoOverrideRequested: true }));
+      if (pickupPromptJob?.id === job.id) {
+        setPickupPromptJob(prev => (prev ? { ...prev, photoOverrideRequested: true } : prev));
+      }
+      if (arrivalPromptJob?.id === job.id) {
+        setArrivalPromptJob(prev => (prev ? { ...prev, photoOverrideRequested: true } : prev));
+      }
     } catch (e) {
-      console.error(e);
-      showAlert("❌ Error al solicitar permiso.");
+      console.error("[ERR-OVERRIDE-01]", e);
+      showAlert("❌ Error al solicitar permiso [ERR-OVERRIDE-01].");
     } finally {
       setProcessingId(null);
     }
@@ -370,8 +373,8 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       await updateDoc(doc(db, 'transport_jobs', job.id), { photoOverrideApproved: true, photoOverrideRequested: false });
       showAlert("✅ Excepción de fotos aprobada.");
     } catch (e) {
-      console.error(e);
-      showAlert("❌ Error al aprobar la excepción.");
+      console.error("[ERR-OVERRIDE-02]", e);
+      showAlert("❌ Error al aprobar la excepción [ERR-OVERRIDE-02].");
     } finally {
       setProcessingId(null);
     }
@@ -425,7 +428,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
     // múltiples sobreescrituras en Firebase si hay varios conductores conectados
     if (role !== 'admin') return;
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getLocalDateString();
     const todayTime = new Date();
     todayTime.setHours(0, 0, 0, 0);
 
@@ -513,7 +516,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
         if (d) driverName = d.name;
       }
 
-      await fetch('/api/notify-client', {
+      await authFetch('/api/notify-client', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -800,7 +803,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
         setMenuOpenId(null);
       } catch (e) {
         console.error(e);
-        showAlert("Error al deshacer el estado.");
+        showAlert("Error al deshacer el estado [ERR-UNDO-PHASE-01].");
       } finally {
         setProcessingId(null);
       }
@@ -812,12 +815,20 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
     if (processingId) return;
     setProcessingId(`${job.id}-accept`);
     try {
-      updateDoc(doc(db, 'transport_jobs', job.id), { status: 'accepted', acceptedByEmail: currentUserEmail }).catch(e => console.error(e));
+      await runTransaction(db, async (tx) => {
+        const jobRef = doc(db, 'transport_jobs', job.id);
+        const jobSnap = await tx.get(jobRef);
+        if (!jobSnap.exists() || jobSnap.data().status !== 'pending') {
+          throw new Error('JOB_ALREADY_TAKEN');
+        }
+        tx.update(jobRef, { status: 'accepted', acceptedByEmail: currentUserEmail });
+      });
+
       notifyClient({ ...job, acceptedByEmail: currentUserEmail }, 'asignado');
 
       const driverName = drivers?.find(d => d.email === currentUserEmail)?.name || currentUserEmail;
 
-      fetch('/api/notify-admin', {
+      authFetch('/api/notify-admin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -833,10 +844,14 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       }).catch(err => console.warn("Aviso al admin falló:", err));
 
       window.scrollTo({ top: 0, behavior: 'smooth' });
-
-      // NUEVO: Abrir automáticamente el Panel de Viaje al aceptar
-    }
-    finally {
+    } catch (err) {
+      if (err?.message === 'JOB_ALREADY_TAKEN') {
+        showAlert("⚠️ [ERR-JOBS-ACCEPT-TAKEN] Este traslado ya fue tomado por otro conductor o cancelado.");
+      } else {
+        console.error("[ERR-JOBS-ACCEPT-01]", err);
+        showAlert(`❌ Error al aceptar traslado [ERR-JOBS-ACCEPT-01]: ${err.message || 'Error de conexión'}`);
+      }
+    } finally {
       setTimeout(() => setProcessingId(null), 300);
     }
   };
@@ -1190,7 +1205,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
   const buildPDFDoc = async (job) => {
     try {
       const { buildPDFDoc: masterPDFBuilder } = await import('../../utils/pdfGenerator');
-      return await masterPDFBuilder(job, drivers);
+      return await masterPDFBuilder(job, false, drivers);
     } catch (error) {
       if (
         error.message && (
@@ -1206,7 +1221,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
     }
   };
 
-  const getDStr = j => j.scheduledDate ? formatDateDisplay(j.scheduledDate) : formatDateDisplay(new Date().toISOString().split('T')[0]);
+  const getDStr = j => j.scheduledDate ? formatDateDisplay(j.scheduledDate) : formatDateDisplay(getLocalDateString());
 
   const handleCopyWhatsApp = async (job) => {
     const dateStr = getDStr(job);

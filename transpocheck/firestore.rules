@@ -1,28 +1,42 @@
 rules_version = '2';
 
 // ===============================================================
-// Assumed Data Model & Security Rules
+// Assumed Data Model & Security Rules — LogisticAPP / Transpocheck
 // ===============================================================
 //
-// Existing Collections (preserved without tightening):
-//   - system_config, clients, transport_jobs, expenses, vehicles,
-//     vehicle_models, drivers, directory, prts, inbox,
-//     historical_stats, quotes, tolls, monthly_stats
+// User Classes (derived strictly from verified Firebase Auth tokens):
+//   - Unauthenticated: request.auth == null
+//   - Anonymous: sign_in_provider == 'anonymous' (ClientSignView remote signature)
+//   - Client Portal: custom token with isClientPortal == true && clientName is string
+//   - Internal Staff: authenticated Google user with verified token email (!isAnonymous && !isClientPortal)
+//   - Admin: Internal Staff whose token email (lowercase) is in the hardcoded admin allowlist
 //
-// Collection: trip_expense_reports ("Rendición de Viaje")
-// Document ID: Auto-generated or "trip_{timestamp}_{rand}"
-// Required core fields (validated in isValidTripExpenseReport):
-//   - driverEmail: string (required, 3..150 chars, immutable for non-admins)
-//   - tripTitle: string (required, 1..200 chars)
-//   - status: string (required, one of 'draft', 'submitted', 'approved', 'observed')
-//   - items: list (required, <= 150 items)
-//   - createdAt: number or timestamp (required, immutable)
-// Optional metadata, ownership & review fields used by TripExpensesView.jsx:
-//   - createdByEmail (immutable for non-admins), createdByName, updatedByEmail
-//   - id, driverId, driverName, jobId, plate, vin, client, vehicleInfo, origin, destination
-//   - startDate, endDate, advanceAmount, totalAmount, balanceDifference, itemCount, itemsWithPhoto, totals
-//   - notes, submittedAt, updatedAt
-//   - adminNote, reviewedBy, reviewedByEmail, reviewedByName, reviewedAt, approvedAt, observedAt (admin-only)
+// Collections:
+//   - system_config/{docId}: App config docs ('broadcast', 'force_refresh', 'quotes_correlative',
+//       'quote_company', 'equipment', 'storage_metrics'). 'broadcast' & 'force_refresh' readable by all;
+//       all other docs readable by Staff; writable by Admin (plus staff correlative increment on 'quotes_correlative').
+//   - clients/{document=**}: Client companies, contact emails, PINs, logos, pricing.
+//       Read by Staff or Client Portal scoped strictly to token.clientName; write by Admin only.
+//   - transport_jobs/{jobId}: Vehicle transport/PRT jobs and checklists.
+//       Get by Staff, Anonymous (remote signature link), or matching Client Portal;
+//       List by Staff or matching Client Portal; Create by Staff; Delete by Admin;
+//       Update by Staff, or Anonymous/matching Client Portal limited strictly to 'checklist' signature map.
+//   - expenses/{expId}: Driver wallet assignments, expenses, and returns.
+//       Read/Create by Staff; Update by Admin; Delete by Admin or Staff owner cancelling own 'pending_return'.
+//   - vehicles/{vehicleId}: Fleet vehicle catalog & document tracking.
+//       Read/Create/Update by Staff; Delete by Admin.
+//   - vehicle_models/{modelId}: Vehicle brand/model catalog. Read/Write by Staff.
+//   - drivers/{driverId}: Driver/staff profiles, docs, balances, FCM tokens.
+//       Read/Create/Update by Staff; Delete by Admin.
+//   - directory/{document=**}, prts/{document=**}, inbox/{document=**},
+//     quotes/{document=**}, tolls/{document=**}: Internal operational collections. Read/Write by Staff.
+//   - historical_stats/{document=**}: Consolidated monthly snapshots. Read by Staff; Write by Admin.
+//   - monthly_stats/{document}: Active month lightweight metrics. Read/Write by Staff.
+//   - trip_expense_reports/{reportId}: "Rendición de Viaje" reports.
+//       Required fields: driverEmail (string, 3..150, immutable for non-admins),
+//       tripTitle (string, 1..200), status ('draft'|'submitted'|'approved'|'observed'),
+//       items (list, <= 150), createdAt (number|timestamp, immutable).
+//       Read/Write/Delete enforced by strict ownership, status transitions, and admin-only review fields.
 //
 // ===============================================================
 
@@ -30,29 +44,43 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // -----------------------------------------------------------------------
-    // 1. HELPER FUNCTIONS (EXISTING + SHARED SECURITY HELPERS)
+    // 1. HELPER FUNCTIONS — USER CLASSES & SHARED SECURITY HELPERS
     // -----------------------------------------------------------------------
-
-    // 1. EL CANDADO MAESTRO: Verificamos los correos desde el servidor seguro de Google
-    function isAdmin() {
-      return request.auth != null &&
-             (request.auth.token.email == 'fcastro@logisticats.cl' ||
-              request.auth.token.email == 'hcastro@logisticats.cl');
-    }
-
-    // Función básica para saber si cualquier usuario está logueado en la app (Equipo interno)
-    function isLogged() {
-      return request.auth != null;
-    }
 
     function isAuthenticated() {
       return request.auth != null;
     }
 
-    // Excluye usuarios anónimos (ClientSignView usa signInAnonymously sin token.email)
+    // Anonymous sessions (ClientSignView uses signInAnonymously without email)
+    function isAnonymous() {
+      return isAuthenticated() &&
+             'firebase' in request.auth.token &&
+             request.auth.token.firebase is map &&
+             'sign_in_provider' in request.auth.token.firebase &&
+             request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    // Client Portal custom-token sessions minted by /api/client-portal-auth
+    function isClientPortal() {
+      return isAuthenticated() &&
+             ('isClientPortal' in request.auth.token) &&
+             request.auth.token.isClientPortal == true &&
+             ('clientName' in request.auth.token) &&
+             request.auth.token.clientName is string &&
+             request.auth.token.clientName.size() > 0;
+    }
+
+    // Scopes Client Portal access strictly to the company name in the custom claim
+    function isClientPortalFor(companyName) {
+      return isClientPortal() && request.auth.token.clientName == companyName;
+    }
+
+    // Internal staff must hold a real email token and NEVER be anonymous or a Client Portal session
     function hasTokenEmail() {
       return isAuthenticated() &&
-             'email' in request.auth.token &&
+             !isAnonymous() &&
+             !isClientPortal() &&
+             ('email' in request.auth.token) &&
              request.auth.token.email is string &&
              request.auth.token.email.size() >= 3;
     }
@@ -61,16 +89,24 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
 
-    // Admins de Rendiciones de Viaje (coincide con isRealAdmin de useFirebase.js + isAdmin)
+    // Authenticated internal team member (Google Sign-In with email)
+    function isStaff() {
+      return hasTokenEmail();
+    }
+
+    // Master Admin Lock: derived strictly from verified token email allowlist
+    function isAdmin() {
+      return hasTokenEmail() &&
+             tokenEmailLower() in [
+               'fcastro@logisticats.cl',
+               'hcastro@logisticats.cl',
+               'gcastronu@gmail.com'
+             ];
+    }
+
+    // Trip Expense Report Admin (aligned 1:1 with isAdmin)
     function isTripReportAdmin() {
-      return hasTokenEmail() && (
-        isAdmin() ||
-        tokenEmailLower() in [
-          'fcastro@logisticats.cl',
-          'hcastro@logisticats.cl',
-          'gcastronu@gmail.com'
-        ]
-      );
+      return isAdmin();
     }
 
     function isEmailMatchingAuth(emailVal) {
@@ -82,8 +118,8 @@ service cloud.firestore {
              );
     }
 
-    // Dueño de la rendición (conductor asignado o quien la creó)
-    // Ordenado para permitir validación estática de queries where('driverEmail', '==', email)
+    // Owner of trip expense report (assigned driver or creator)
+    // Ordered to allow static query validation for where('driverEmail', '==', email)
     function isTripReportOwner(data) {
       return hasTokenEmail() && (
         ('driverEmail' in data && data.driverEmail is string && (
@@ -108,9 +144,31 @@ service cloud.firestore {
     }
 
     // -----------------------------------------------------------------------
-    // 2. VALIDATORS FOR trip_expense_reports
+    // 2. DOMAIN VALIDATORS
     // -----------------------------------------------------------------------
 
+    // Validates staff correlative increment writes on system_config/quotes_correlative
+    function isValidQuotesCorrelativeStaffWrite(data) {
+      return 'nextNumber' in data &&
+             data.nextNumber is number &&
+             data.nextNumber >= 1 &&
+             (!('updatedAt' in data) || data.updatedAt is number || data.updatedAt is timestamp) &&
+             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 150));
+    }
+
+    // Validates client/anonymous signature updates on transport_jobs/{jobId}.checklist
+    function isValidClientChecklistUpdate(data) {
+      return 'checklist' in data &&
+             data.checklist is map &&
+             'clientSigned' in data.checklist &&
+             data.checklist.clientSigned == true &&
+             (!('receiverName' in data.checklist) || data.checklist.receiverName == null || (data.checklist.receiverName is string && data.checklist.receiverName.size() <= 200)) &&
+             (!('receiverRut' in data.checklist) || data.checklist.receiverRut == null || (data.checklist.receiverRut is string && data.checklist.receiverRut.size() <= 50)) &&
+             (!('clientComments' in data.checklist) || data.checklist.clientComments == null || (data.checklist.clientComments is string && data.checklist.clientComments.size() <= 5000)) &&
+             (!('signatureData' in data.checklist) || data.checklist.signatureData == null || (data.checklist.signatureData is string && data.checklist.signatureData.size() <= 700000));
+    }
+
+    // Validators for trip_expense_reports
     function isValidTripExpenseReport(data) {
       return data.keys().hasAll(['driverEmail', 'tripTitle', 'status', 'items', 'createdAt']) &&
              data.driverEmail is string &&
@@ -153,98 +211,104 @@ service cloud.firestore {
     }
 
     // -----------------------------------------------------------------------
-    // 3. REGLAS POR COLECCIÓN
+    // 3. COLLECTION RULES
     // -----------------------------------------------------------------------
 
-    // A) CONFIGURACIÓN DEL SISTEMA (Avisos Globales Pop-Up)
+    // A) SYSTEM CONFIGURATION (Global Broadcast, Force Refresh, Quote Correlative, Equipment, Storage Metrics)
     match /system_config/{docId} {
-      allow read: if true; // Todos pueden leer la config
-      allow write: if isAdmin(); // BLOQUEO: Solo los admins pueden modificar
-    }
-
-    // B) CLIENTES (Base de datos de accesos)
-    match /clients/{document=**} {
-      allow read: if true; // ABIERTO: Para que el portal valide el correo del cliente sin estar logueado
-      allow create, delete: if isAdmin(); // BLOQUEO: Nadie más puede agregar o borrar clientes
-
-      // MAGIA: El Admin puede actualizar todo. El cliente anónimo SOLO puede tocar el 'contactPin'.
-      allow update: if isAdmin() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contactPin']);
-    }
-
-    // C) TRABAJOS, GASTOS Y VEHÍCULOS
-    match /transport_jobs/{jobId} {
-      allow read: if true; // ABIERTO: El cliente debe poder leer sus trabajos para ver el GPS
-      allow create: if isLogged(); // Solo conductores/admin pueden crear
-      allow delete: if isAdmin(); // Nadie puede borrar un trabajo excepto tú
-
-      // MAGIA: El equipo interno actualiza todo. El cliente anónimo SOLO puede actualizar el 'checklist' (para poder firmar).
-      allow update: if isLogged() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checklist']);
-    }
-
-    match /expenses/{expId} {
-      allow read, create, update: if isLogged();
-      allow delete: if isAdmin(); // Bloqueo contra conductores que quieran borrar viáticos asignados
-    }
-
-    match /vehicles/{vehicleId} {
-      allow read: if true; // ABIERTO: El portal de clientes necesita leer datos del vehículo
-      allow create, update: if isLogged();
+      allow read: if isStaff() || docId in ['broadcast', 'force_refresh'];
+      allow create: if isAdmin() ||
+                    (docId == 'quotes_correlative' &&
+                     isStaff() &&
+                     request.resource.data.keys().hasOnly(['nextNumber', 'updatedAt', 'updatedBy']) &&
+                     isValidQuotesCorrelativeStaffWrite(request.resource.data));
+      allow update: if isAdmin() ||
+                    (docId == 'quotes_correlative' &&
+                     isStaff() &&
+                     request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nextNumber', 'updatedAt', 'updatedBy']) &&
+                     isValidQuotesCorrelativeStaffWrite(request.resource.data));
       allow delete: if isAdmin();
     }
 
-    // CATÁLOGO DE MARCAS Y MODELOS (Para selector en traslados, cotizaciones y flota)
+    // B) CLIENTS (Access directory, PINs, logos & tariffs — never public or unauthenticated-writable)
+    match /clients/{document=**} {
+      allow read: if isStaff() || isClientPortalFor(resource.data.name);
+      allow create, update, delete: if isAdmin();
+    }
+
+    // C) TRANSPORT JOBS, EXPENSES, FLEET & OPERATIONAL CATALOGS
+    match /transport_jobs/{jobId} {
+      allow get: if isStaff() || isAnonymous() || isClientPortalFor(resource.data.client);
+      allow list: if isStaff() || isClientPortalFor(resource.data.client);
+      allow create: if isStaff();
+      allow update: if isStaff() ||
+                    ((isAnonymous() || isClientPortalFor(resource.data.client)) &&
+                     request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checklist']) &&
+                     isValidClientChecklistUpdate(request.resource.data));
+      allow delete: if isAdmin();
+    }
+
+    match /expenses/{expId} {
+      allow read, create: if isStaff();
+      allow update: if isAdmin();
+      allow delete: if isAdmin() ||
+                    (isStaff() &&
+                     'type' in resource.data &&
+                     resource.data.type == 'pending_return' &&
+                     'driverEmail' in resource.data &&
+                     isEmailMatchingAuth(resource.data.driverEmail));
+    }
+
+    match /vehicles/{vehicleId} {
+      allow read, create, update: if isStaff();
+      allow delete: if isAdmin();
+    }
+
     match /vehicle_models/{modelId} {
-      allow read: if true; // ABIERTO: Para autocompletar modelos en cotizaciones, formularios y portal
-      allow create, update: if isLogged(); // Choferes y administradores pueden añadir o categorizar modelos
-      allow delete: if isLogged(); // Administradores y equipo autorizado pueden depurar catálogo
+      allow read, write: if isStaff();
     }
 
     match /drivers/{driverId} {
-      allow read: if true; // ABIERTO: El cliente necesita ver el nombre/foto de quien lleva el auto
-      allow create, update: if isLogged();
-      allow delete: if isAdmin(); // Nadie puede borrar a un compañero del sistema
+      allow read, create, update: if isStaff();
+      allow delete: if isAdmin();
     }
 
     match /directory/{document=**} {
-      allow read: if true;
-      allow write: if isLogged();
+      allow read, write: if isStaff();
     }
 
     match /prts/{document=**} {
-      allow read: if true;
-      allow write: if isLogged();
+      allow read, write: if isStaff();
     }
 
-    // D) BANDEJA DE ENTRADA (INBOX)
+    // D) DOCUMENT INBOX
     match /inbox/{document=**} {
-      allow read, write: if isLogged(); // Permite a los usuarios logueados subir y eliminar sus propios archivos
+      allow read, write: if isStaff();
     }
 
-    // E) ESTADÍSTICAS HISTÓRICAS CONSOLIDADAS
+    // E) HISTORICAL & MONTHLY STATS
     match /historical_stats/{document=**} {
-      allow read: if isLogged(); // Conductores y Admins pueden ver estadísticas
-      allow write: if isAdmin(); // SOLO el Admin puede escribir (guardar/modificar la foto estática)
-    }
-
-    // F) COTIZACIONES Y PEAJES
-    match /quotes/{document=**} {
-      allow read, write: if isLogged();
-    }
-
-    match /tolls/{document=**} {
-      allow read, write: if isLogged();
+      allow read: if isStaff();
+      allow write: if isAdmin();
     }
 
     match /monthly_stats/{document} {
-      allow read, write: if true;
+      allow read, write: if isStaff();
     }
 
-    // G) RENDICIONES DE VIAJE (trip_expense_reports)
+    // F) QUOTES & TOLLS
+    match /quotes/{document=**} {
+      allow read, write: if isStaff();
+    }
+
+    match /tolls/{document=**} {
+      allow read, write: if isStaff();
+    }
+
+    // G) TRIP EXPENSE REPORTS (trip_expense_reports / "Rendición de Viaje")
     match /trip_expense_reports/{reportId} {
-      // Lectura: Admins (allowlist) o dueño (driverEmail / createdByEmail)
       allow read: if isTripReportAdmin() || isTripReportOwner(resource.data);
 
-      // Creación: Admins (incluso en nombre de conductores) o conductor autenticado para sí mismo en estado 'draft'/'submitted'
       allow create: if isValidTripExpenseReport(request.resource.data) && (
         isTripReportAdmin() ||
         (hasTokenEmail() &&
@@ -253,8 +317,6 @@ service cloud.firestore {
          isDriverReviewFieldsCleanOnCreate(request.resource.data))
       );
 
-      // Actualización: Valida esquema completo en ambos caminos; bloquea mutación de createdAt;
-      // conductores no pueden aprobar/observar, modificar aprobadas ni alterar campos de auditoría/propiedad
       allow update: if isValidTripExpenseReport(request.resource.data) &&
                     (!('createdAt' in resource.data) || areImmutableFieldsUnchanged(['createdAt'])) && (
         isTripReportAdmin() ||
@@ -267,7 +329,6 @@ service cloud.firestore {
          isValidDriverStatusTransition(resource.data, request.resource.data))
       );
 
-      // Eliminación: Admins pueden borrar cualquiera; conductores solo sus propios borradores ('draft')
       allow delete: if isTripReportAdmin() ||
                     (isTripReportOwner(resource.data) &&
                      'status' in resource.data &&
@@ -275,7 +336,7 @@ service cloud.firestore {
     }
 
     // -----------------------------------------------------------------------
-    // 4. DEFAULT DENY (Cualquier otra colección o subcolección no especificada)
+    // 4. DEFAULT DENY (Any unspecified collection or subcollection)
     // -----------------------------------------------------------------------
     match /{document=**} {
       allow read, write: if false;

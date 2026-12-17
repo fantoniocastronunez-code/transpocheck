@@ -1,14 +1,26 @@
 import React, { useState, useEffect } from 'react';
 import { collection, query, where, onSnapshot, updateDoc, doc, getDocs } from 'firebase/firestore';
-import { CheckCircle, Clock, FileDown, Navigation, MapPin, X, Search, LogOut, Sun, Moon, FileText, AlertCircle, CheckSquare, Check, Wrench } from 'lucide-react';
+import { onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
+import { CheckCircle, Clock, FileDown, Navigation, MapPin, X, Search, LogOut, Sun, Moon, FileText, AlertCircle, CheckSquare, Check, Wrench, ShieldCheck } from 'lucide-react';
+import { auth } from '../../firebase';
 import LicensePlateBadge from '../ui/LicensePlateBadge';
 import WaitTimerBadge from '../ui/WaitTimerBadge';
 import SignaturePad from '../ui/SignaturePad';
-import { getRtFinalDestination } from '../../utils/helpers';
+import { getRtFinalDestination, getLocalDateString, safeStorageSet } from '../../utils/helpers';
 
-export default function TrackingView({ clientName, db, onBack, onLogout, darkMode, setDarkMode }) {
+export default function TrackingView({ clientName, db, isBypassAuth = false, onBack, onLogout, darkMode, setDarkMode }) {
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [authChecking, setAuthChecking] = useState(!isBypassAuth);
+  const [isPortalAuthorized, setIsPortalAuthorized] = useState(Boolean(isBypassAuth));
+  const [portalEmailInput, setPortalEmailInput] = useState(() => {
+    try { return localStorage.getItem('logisticapp_user_email') || ''; }
+    catch { return ''; }
+  });
+  const [portalPinInput, setPortalPinInput] = useState('');
+  const [portalAuthError, setPortalAuthError] = useState('');
+  const [isVerifyingPortal, setIsVerifyingPortal] = useState(false);
+  const [portalAlert, setPortalAlert] = useState(null);
   const [downloadingId, setDownloadingId] = useState(null);
   const [clientLogo, setClientLogo] = useState(null); // NUEVO: Estado para el logo
   const [fullScreenPhoto, setFullScreenPhoto] = useState(null); // <-- NUEVO: Estado para foto en pantalla completa
@@ -22,6 +34,71 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
 
   const [currentUserName, setCurrentUserName] = useState(''); // NUEVO: Extraemos el nombre
 
+  // Verificación real de sesión/PIN del portal de clientes
+  useEffect(() => {
+    if (isBypassAuth) return;
+
+    const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
+      if (!currentUser || currentUser.isAnonymous) {
+        setIsPortalAuthorized(false);
+        setAuthChecking(false);
+        return;
+      }
+
+      try {
+        const tokenResult = await currentUser.getIdTokenResult();
+        const claims = tokenResult?.claims || {};
+        const isValidPortalClaim = Boolean(claims.isClientPortal && claims.clientName === clientName);
+        const isInternalStaffOrGoogleClient = Boolean(currentUser.email && !claims.isClientPortal);
+
+        if (isValidPortalClaim || isInternalStaffOrGoogleClient) {
+          setIsPortalAuthorized(true);
+        } else {
+          setIsPortalAuthorized(false);
+        }
+      } catch (err) {
+        console.error('[ERR-TRACK-AUTH-01] Error verificando credenciales del portal:', err);
+        setIsPortalAuthorized(false);
+      } finally {
+        setAuthChecking(false);
+      }
+    });
+
+    return () => unsubAuth();
+  }, [clientName, isBypassAuth]);
+
+  const handlePortalPinSubmit = async (e) => {
+    e.preventDefault();
+    setPortalAuthError('');
+    setIsVerifyingPortal(true);
+    try {
+      const cleanEmail = portalEmailInput.trim().toLowerCase();
+      const cleanPin = portalPinInput.trim();
+      const res = await fetch('/api/client-portal-auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, pin: cleanPin, clientName })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.customToken) {
+        setPortalAuthError(data?.error || '[ERR-TRACK-PIN-01] Correo o PIN inválido para esta empresa.');
+        setIsVerifyingPortal(false);
+        return;
+      }
+      await signInWithCustomToken(auth, data.customToken);
+      safeStorageSet('logisticapp_user_email', cleanEmail);
+      if (data.contactName) setCurrentUserName(data.contactName);
+      if (data.logo) setClientLogo(data.logo);
+      setIsPortalAuthorized(true);
+      setPortalPinInput('');
+    } catch (err) {
+      console.error('[ERR-TRACK-PIN-02] Error validando PIN:', err);
+      setPortalAuthError('[ERR-TRACK-PIN-02] Error de conexión al verificar credenciales.');
+    } finally {
+      setIsVerifyingPortal(false);
+    }
+  };
+
   // NUEVO: Helper para el saludo según la hora
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -31,50 +108,34 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
   };
 
   useEffect(() => {
-    if (clientName) {
-      const fetchClientData = async () => {
-        try {
-          // ESCÁNER INTELIGENTE: Buscamos cualquier correo guardado en el navegador 
-          // sin necesidad de saber el nombre exacto de la llave que usa App.jsx
-          let possibleEmails = [];
-          for (let i = 0; i < localStorage.length; i++) {
-            const val = localStorage.getItem(localStorage.key(i));
-            if (val && typeof val === 'string' && val.includes('@')) {
-              possibleEmails.push(val.trim().toLowerCase());
-            }
-          }
+    if (!isPortalAuthorized || !clientName) return;
 
-          const snap = await getDocs(collection(db, 'clients'));
-          let foundClient = null;
+    const fetchClientData = async () => {
+      try {
+        const storedEmail = (localStorage.getItem('logisticapp_user_email') || '').trim().toLowerCase();
+        const snap = await getDocs(query(collection(db, 'clients'), where('name', '==', clientName)));
+        let foundClient = null;
 
-          for (const document of snap.docs) {
-            const data = document.data();
-            const emails = data.email ? data.email.split(',').map(e => e.trim().toLowerCase()) : [];
+        for (const document of snap.docs) {
+          const data = document.data();
+          const emails = data.email ? data.email.split(',').map(e => e.trim().toLowerCase()) : [];
+          const idx = storedEmail ? emails.indexOf(storedEmail) : 0;
+          foundClient = { id: document.id, ...data, matchedIdx: idx >= 0 ? idx : 0 };
+          break;
+        }
 
-            const match = emails.find(e => possibleEmails.includes(e));
-            if (match) {
-              foundClient = { id: document.id, ...data, matchedIdx: emails.indexOf(match) };
-              break;
-            }
-            // Fallback por nombre de empresa
-            if (!foundClient && data.name === clientName) {
-              foundClient = { id: document.id, ...data, matchedIdx: 0 };
-            }
-          }
+        if (foundClient) {
+          setClientLogo(foundClient.logo || null);
 
-          if (foundClient) {
-            setClientLogo(foundClient.logo || null);
+          const rawNames = foundClient.contactName || foundClient.contactPerson || foundClient.contact || '';
+          const names = rawNames ? rawNames.split(',').map(n => n.trim()) : [];
+          const matchedName = names[foundClient.matchedIdx || 0] || names[0] || '';
 
-            const rawNames = foundClient.contactName || foundClient.contactPerson || foundClient.contact || '';
-            const names = rawNames ? rawNames.split(',').map(n => n.trim()) : [];
-            let matchedName = names[foundClient.matchedIdx || 0] || names[0] || '';
-
-            if (matchedName) setCurrentUserName(matchedName);
-          }
-        } catch (e) { console.error("Error al leer cliente", e); }
-      };
-      fetchClientData();
-    }
+          if (matchedName) setCurrentUserName(matchedName);
+        }
+      } catch (e) { console.error("[ERR-TRACK-CLIENT-01] Error al leer cliente", e); }
+    };
+    fetchClientData();
 
     const q = query(collection(db, 'transport_jobs'), where('client', '==', clientName));
     const unsub = onSnapshot(q, (snapshot) => {
@@ -83,21 +144,21 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
       setJobs(fetched);
       setLoading(false);
     }, (err) => {
-      console.error("Error al leer traslados", err);
+      console.error("[ERR-TRACK-JOBS-01] Error al leer traslados", err);
       setLoading(false);
     });
     return () => unsub();
-  }, [clientName, db]);
+  }, [clientName, db, isPortalAuthorized]);
 
   const handleDownloadPDF = async (job) => {
-    if (!job.checklist && job.status !== 'failed') return alert("Este traslado no tiene un checklist registrado.");
+    if (!job.checklist && job.status !== 'failed') return setPortalAlert("⚠️ [ERR-TRACK-PDF-02] Este traslado no tiene un checklist registrado.");
     try {
       setDownloadingId(job.id);
       const { buildPDFDoc: masterPDFBuilder } = await import('../../utils/pdfGenerator');
       const docPDF = await masterPDFBuilder(job, true);
 
       const cleanPlate = job.plate || job.vin || 'SN';
-      const dateStrForFile = (job.scheduledDate || new Date().toISOString().split('T')[0]).replace(/\//g, '-');
+      const dateStrForFile = (job.scheduledDate || getLocalDateString()).replace(/\//g, '-');
       const fileName = `Certificado.${dateStrForFile}.${(job.client || 'Cliente').replace(/[^\w\s-]/g, '')}.${cleanPlate}.pdf`;
       docPDF.save(fileName);
       setDownloadingId(null);
@@ -112,8 +173,8 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
         window.location.reload();
         return;
       }
-      console.error("Error crítico generando PDF en Portal:", error);
-      alert("Hubo un error al descargar el PDF. Verifica tu conexión a internet e intenta de nuevo.");
+      console.error("[ERR-TRACK-PDF-01] Error crítico generando PDF en Portal:", error);
+      setPortalAlert("❌ [ERR-TRACK-PDF-01] Hubo un error al descargar el PDF. Verifica tu conexión a internet e intenta de nuevo.");
       setDownloadingId(null);
     }
   };
@@ -145,6 +206,70 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
     });
     return photoMap;
   }, [jobs]);
+
+  if (authChecking) return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex flex-col items-center justify-center p-4">
+      <div className="w-10 h-10 border-2 border-slate-200 dark:border-slate-800 border-t-blue-600 rounded-full animate-spin mb-3"></div>
+      <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">Verificando acceso al portal...</p>
+    </div>
+  );
+
+  if (!isPortalAuthorized) return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-4">
+      <div className="bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-xl shadow-md w-full max-w-md border border-slate-200 dark:border-slate-800 space-y-5">
+        <div className="text-center space-y-2">
+          <div className="w-12 h-12 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 flex items-center justify-center mx-auto">
+            <ShieldCheck className="w-6 h-6 text-blue-600 dark:text-blue-400" />
+          </div>
+          <h2 className="text-xl font-black text-slate-900 dark:text-slate-100">Portal de Clientes</h2>
+          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            Ingresa tu correo autorizado y PIN para acceder al seguimiento de <strong className="text-slate-700 dark:text-slate-200">{clientName}</strong>.
+          </p>
+        </div>
+
+        {portalAuthError && (
+          <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-xs font-semibold text-red-700 dark:text-red-400">
+            {portalAuthError}
+          </div>
+        )}
+
+        <form onSubmit={handlePortalPinSubmit} className="space-y-3.5">
+          <div>
+            <label className="text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400 tracking-wider block mb-1">Correo Autorizado</label>
+            <input
+              type="email"
+              required
+              value={portalEmailInput}
+              onChange={(e) => setPortalEmailInput(e.target.value)}
+              placeholder="nombre@empresa.cl"
+              className="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 rounded-lg text-sm font-medium text-slate-800 dark:text-slate-200 outline-none focus:border-blue-600"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400 tracking-wider block mb-1">PIN de Acceso</label>
+            <input
+              type="password"
+              inputMode="numeric"
+              minLength="4"
+              maxLength="12"
+              required
+              value={portalPinInput}
+              onChange={(e) => setPortalPinInput(e.target.value)}
+              placeholder="••••"
+              className="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 rounded-lg text-sm font-mono font-medium text-slate-800 dark:text-slate-200 outline-none focus:border-blue-600"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={isVerifyingPortal}
+            className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-lg transition-colors text-sm disabled:opacity-60"
+          >
+            {isVerifyingPortal ? 'Validando acceso...' : 'Entrar al Portal'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
 
   if (loading) return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900 p-4 pt-24 space-y-6 max-w-5xl mx-auto">
@@ -202,8 +327,8 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
 
         <div className="flex items-center gap-2 sm:gap-4 shrink-0">
           {setDarkMode && (
-            <button onClick={() => setDarkMode(!darkMode)} className="p-2 bg-white dark:bg-slate-900 hover:bg-white dark:bg-slate-900 rounded-xl transition-colors shadow-sm border border-white dark:border-slate-800/10">
-              {darkMode ? <Sun className="w-5 h-5 text-yellow-300" /> : <Moon className="w-5 h-5 text-white" />}
+            <button onClick={() => setDarkMode(!darkMode)} className="p-2 bg-white/95 dark:bg-slate-900 hover:bg-white dark:hover:bg-slate-800 rounded-xl transition-colors shadow-sm border border-slate-200/60 dark:border-slate-800">
+              {darkMode ? <Sun className="w-5 h-5 text-yellow-300" /> : <Moon className="w-5 h-5 text-slate-700" />}
             </button>
           )}
 
@@ -568,8 +693,8 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
               {/* FORMULARIO CON MÁS AIRE */}
               <form id="batch-sign-form" onSubmit={async (e) => {
                 e.preventDefault();
-                if (batchFormData.selectedIds.length === 0) return alert("Debes seleccionar al menos un vehículo.");
-                if (!batchFormData.signature) return alert("Por favor, dibuja tu firma en el recuadro blanco.");
+                if (batchFormData.selectedIds.length === 0) return setPortalAlert("⚠️ [ERR-TRACK-BATCH-01] Debes seleccionar al menos un vehículo.");
+                if (!batchFormData.signature) return setPortalAlert("⚠️ [ERR-TRACK-BATCH-02] Por favor, dibuja tu firma en el recuadro blanco.");
 
                 try {
                   await Promise.all(batchFormData.selectedIds.map(async (id) => {
@@ -591,10 +716,10 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
                     await updateDoc(doc(db, 'transport_jobs', id), { checklist: updatedChecklist });
                   }));
                   setBatchSignOpen(false);
-                  alert("¡Recepción masiva exitosa! Los conductores ya han sido notificados para cerrar el traslado.");
+                  setPortalAlert("✅ ¡Recepción masiva exitosa! Los conductores ya pueden cerrar el traslado.");
                 } catch (error) {
-                  console.error(error);
-                  alert("Error guardando la firma.");
+                  console.error("[ERR-TRACK-BATCH-03]", error);
+                  setPortalAlert(`❌ [ERR-TRACK-BATCH-03] Error guardando la firma: ${error.message || 'Intente nuevamente'}`);
                 }
               }} className="space-y-4">
 
@@ -659,17 +784,17 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
                   window.open(fullScreenPhoto, '_blank');
                 }
               }}
-              className="bg-white dark:bg-slate-900 p-2 rounded-full hover:bg-white dark:bg-slate-900 transition-colors shadow-lg flex items-center justify-center"
+              className="bg-white dark:bg-slate-900 p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shadow-lg flex items-center justify-center border border-slate-200 dark:border-slate-700"
               title="Descargar Imagen"
             >
-              <FileDown className="w-6 h-6 text-white" />
+              <FileDown className="w-6 h-6 text-slate-800 dark:text-white" />
             </button>
             <button
               onClick={(e) => { e.stopPropagation(); setFullScreenPhoto(null); }}
-              className="bg-white dark:bg-slate-900 p-2 rounded-full hover:bg-white dark:bg-slate-900 transition-colors shadow-lg flex items-center justify-center"
+              className="bg-white dark:bg-slate-900 p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shadow-lg flex items-center justify-center border border-slate-200 dark:border-slate-700"
               title="Cerrar"
             >
-              <X className="w-6 h-6 text-white" />
+              <X className="w-6 h-6 text-slate-800 dark:text-white" />
             </button>
           </div>
           <img src={fullScreenPhoto} alt="Ampliación" className="max-w-full max-h-[90vh] object-contain rounded-xl shadow-lg cursor-default" onClick={(e) => e.stopPropagation()} />
@@ -1112,6 +1237,23 @@ export default function TrackingView({ clientName, db, onBack, onLogout, darkMod
               })()}
 
             </div>
+          </div>
+        </div>
+      )}
+
+      {portalAlert && (
+        <div className="fixed inset-0 bg-slate-950/65 flex items-center justify-center z-[9999] p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-lg w-full max-w-sm p-5">
+            <div className="flex items-center gap-2.5 mb-3">
+              <div className="bg-blue-50 dark:bg-blue-950/50 p-2 rounded-md border border-blue-200 dark:border-blue-800/60">
+                <AlertCircle className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Portal de Clientes</h3>
+            </div>
+            <p className="text-slate-600 dark:text-slate-300 font-medium mb-5 text-sm leading-relaxed">{portalAlert}</p>
+            <button onClick={() => setPortalAlert(null)} className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-semibold text-xs transition-colors">
+              Entendido
+            </button>
           </div>
         </div>
       )}

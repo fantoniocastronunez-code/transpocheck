@@ -1,4 +1,10 @@
 import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { getLocalDateString, normalizeVehicleTypeSlug } from './helpers';
+
+const normalizeStatsCategory = (vType) => {
+  const slug = normalizeVehicleTypeSlug(vType, 'auto');
+  return slug === 'camion' ? 'camion_simple' : slug;
+};
 
 /**
  * Parsea distancias en formatos variados: "25 km", "25,5 km", "25.5 km", "1.200 km", o número.
@@ -52,7 +58,7 @@ export const extractLightweightJob = (job, drivers = []) => {
     ? job.plate 
     : ((job.vin && job.vin !== 'S/N') ? job.vin : (job.associatedPlate || 'S/N'));
 
-  let vehicleType = (job.checklist?.vehicleType || job.vehicleType || 'auto').toLowerCase();
+  let vehicleType = normalizeStatsCategory(job.checklist?.vehicleType || job.vehicleType || 'auto');
   if (job.tripType === 'simple' || job.operationMode === 'servicio') {
     vehicleType = 'servicio';
   }
@@ -125,7 +131,7 @@ export const isLightweightJobEqual = (a, b) => {
  */
 export const calculateStatsFromLightweightJobs = (jobsList = []) => {
   const now = new Date();
-  const todayStr = now.toISOString().split('T')[0];
+  const todayStr = getLocalDateString(now);
 
   const clientCounts = {};
   const clientRevenues = {};
@@ -165,7 +171,7 @@ export const calculateStatsFromLightweightJobs = (jobsList = []) => {
       totalKm += km;
       if (j.completedAt) {
         try {
-          const jDate = new Date(j.completedAt).toISOString().split('T')[0];
+          const jDate = getLocalDateString(j.completedAt);
           if (jDate === todayStr) todayKm += km;
         } catch { /* ignore */ }
       }
@@ -178,7 +184,7 @@ export const calculateStatsFromLightweightJobs = (jobsList = []) => {
 
     // 4. Conductor por categoría
     if (j.driverName && j.driverName !== 'Desconocido') {
-      const vType = (j.vehicleType || 'auto').toLowerCase();
+      const vType = j.vehicleType === 'servicio' ? 'servicio' : normalizeStatsCategory(j.vehicleType);
       if (categoryCounts[vType] !== undefined) {
         categoryCounts[vType][j.driverName] = (categoryCounts[vType][j.driverName] || 0) + 1;
       }

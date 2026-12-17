@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
-import { getAuth, signInAnonymously } from 'firebase/auth';
+import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { 
   Clock, XCircle, CheckCircle, Download, Camera, 
   X, AlertCircle, User
@@ -18,27 +18,49 @@ export default function ClientSignView({ jobId, db }) {
   const [isDownloading, setIsDownloading] = useState(false); 
 
   useEffect(() => {
-    // Iniciar sesión anónima (fantasma) para que el cliente adquiera permisos de guardado
-    try {
-      const auth = getAuth();
-      signInAnonymously(auth).catch(err => console.warn("Aviso Auth Anónimo:", err));
-    } catch (e) {
-      console.error(e);
+    let isCancelled = false;
+    let unsubSnapshot = null;
+    let unsubAuth = null;
+
+    const auth = getAuth();
+    const startSubscription = () => {
+      if (isCancelled || unsubSnapshot) return;
+      unsubSnapshot = onSnapshot(doc(db, 'transport_jobs', jobId), (docSnap) => {
+        if (docSnap.exists()) {
+          setJob({ id: docSnap.id, ...docSnap.data() });
+        } else {
+          setJob(null);
+        }
+        setLoading(false);
+      }, (error) => {
+        console.error("[ERR-SIGN-CONN-01]", error);
+        setAlertMessage("[ERR-SIGN-CONN-01] Error de conexión: " + error.message);
+        setLoading(false);
+      });
+    };
+
+    if (auth.currentUser) {
+      startSubscription();
+    } else {
+      unsubAuth = onAuthStateChanged(auth, (currentUser) => {
+        if (currentUser) {
+          startSubscription();
+        }
+      });
+      signInAnonymously(auth).catch((err) => {
+        if (!isCancelled) {
+          console.error("[ERR-SIGN-AUTH-01]", err);
+          setAlertMessage(`[ERR-SIGN-AUTH-01] No se pudo autenticar el enlace de firma: ${err.message || 'Error de conexión'}`);
+          setLoading(false);
+        }
+      });
     }
 
-    const unsub = onSnapshot(doc(db, 'transport_jobs', jobId), (docSnap) => {
-      if (docSnap.exists()) {
-        setJob({ id: docSnap.id, ...docSnap.data() });
-      } else {
-        setJob(null);
-      }
-      setLoading(false);
-    }, (error) => {
-      console.error(error);
-      setAlertMessage("Error de conexión: " + error.message);
-      setLoading(false);
-    });
-    return () => unsub();
+    return () => {
+      isCancelled = true;
+      if (unsubAuth) unsubAuth();
+      if (unsubSnapshot) unsubSnapshot();
+    };
   }, [jobId, db]);
 
   if (loading) return <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center font-bold text-slate-400"><Clock className="w-5 h-5 mr-2 animate-spin"/> Cargando acta...</div>;
@@ -49,7 +71,7 @@ export default function ClientSignView({ jobId, db }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.signature) return setAlertMessage("Por favor, firme en el recuadro blanco."); 
+    if (!formData.signature) return setAlertMessage("[ERR-SIGN-VAL-01] Por favor, firme en el recuadro blanco."); 
     
     try {
       const draftData = job.draft?.formData || {};
@@ -72,8 +94,8 @@ export default function ClientSignView({ jobId, db }) {
       
       setSubmitted(true);
     } catch (error) { 
-      console.error("Firebase Error:", error); 
-      setAlertMessage("Error al guardar la firma: " + error.message); 
+      console.error("[ERR-SIGN-SAVE-01] Firebase Error:", error); 
+      setAlertMessage("[ERR-SIGN-SAVE-01] Error al guardar la firma: " + error.message); 
     }
   };
 
@@ -285,8 +307,8 @@ export default function ClientSignView({ jobId, db }) {
 
         setIsDownloading(false);
       } catch (error) {
-        console.error("Error crítico generando PDF en Portal:", error);
-        alert("Hubo un error al descargar el PDF. Verifica tu conexión a internet e intenta de nuevo.");
+        console.error("[ERR-SIGN-PDF-01] Error crítico generando PDF en Portal:", error);
+        setAlertMessage("❌ [ERR-SIGN-PDF-01] Hubo un error al descargar el PDF. Verifica tu conexión a internet e intenta de nuevo.");
         setIsDownloading(false);
       }
     };
@@ -319,6 +341,19 @@ export default function ClientSignView({ jobId, db }) {
             </>
           )}
         </div>
+
+        {alertMessage && (
+          <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-[9999] p-4">
+            <div className="bg-white dark:bg-slate-900 rounded-xl shadow-lg w-full max-w-sm p-6 text-left">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="bg-blue-100 dark:bg-blue-900/40 p-2 rounded-full"><AlertCircle className="w-6 h-6 text-blue-600 dark:text-blue-400"/></div>
+                <h3 className="text-xl font-extrabold text-slate-800 dark:text-slate-200">LOGISTICAPP / LOGÍSTICA TS</h3>
+              </div>
+              <p className="text-slate-600 dark:text-slate-400 font-medium mb-6 text-sm">{typeof alertMessage === 'string' ? alertMessage.replace(/^[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}✅❌⚠️⏳🔄🚨📸]+\s*/u, '') : alertMessage}</p>
+              <button onClick={() => setAlertMessage(null)} className="w-full py-3 bg-blue-600 text-white rounded-xl font-bold text-sm shadow-md transition-colors hover:bg-blue-700">Aceptar</button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -355,7 +390,7 @@ export default function ClientSignView({ jobId, db }) {
 
         {fullScreenImage && (
           <div className="fixed inset-0 bg-slate-900/95 z-[200] flex items-center justify-center p-4 cursor-zoom-out animate-in fade-in duration-200" onClick={() => setFullScreenImage(null)}>
-            <button onClick={() => setFullScreenImage(null)} className="absolute top-[calc(1rem+env(safe-area-inset-top))] right-4 bg-white dark:bg-slate-900 hover:bg-white dark:bg-slate-900 p-2 rounded-full text-white transition-colors shadow-lg">
+            <button onClick={() => setFullScreenImage(null)} className="absolute top-[calc(1rem+env(safe-area-inset-top))] right-4 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 p-2 rounded-full text-slate-700 dark:text-white transition-colors shadow-lg">
               <X className="w-6 h-6" />
             </button>
             <img src={fullScreenImage} alt="Evidencia Ampliada" className="max-w-full max-h-[90vh] object-contain rounded-xl shadow-lg" onClick={(e) => e.stopPropagation()} />

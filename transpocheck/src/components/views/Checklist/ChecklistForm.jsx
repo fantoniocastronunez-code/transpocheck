@@ -15,6 +15,7 @@ import { StepSignature } from './steps/StepSignature';
 
 import { doc, updateDoc, setDoc, addDoc, collection } from 'firebase/firestore';
 import { db } from '../../../firebase'; // Ajustar si es necesario
+import { isTruckCategory } from '../../../utils/helpers';
 
 // Este es el componente que realmente usa el contexto
 const ChecklistInner = ({ openCamera }) => {
@@ -108,7 +109,7 @@ const ChecklistInner = ({ openCamera }) => {
     }
 
     // 3. Fotos del Vehículo
-    const isCamion = Boolean(formData.vehicleType && formData.vehicleType.includes('camion'));
+    const isCamion = isTruckCategory(formData.vehicleType);
     const lateralPoints = isCamion ? 4 : 2;
     total += 2 + lateralPoints + 1 + 1; // Frente(1) + Atrás(1) + Laterales(2 o 4) + Interior(1) + Extra(1)
 
@@ -182,21 +183,26 @@ const ChecklistInner = ({ openCamera }) => {
     setShowFinalModal(false);
 
     // Si no está firmado, preguntar (omitido en Modo Fácil).
-    if (!isEasyMode && !formData.signatureData && !formData.noReception && job?.tripType !== 'simple') {
+    let noReceptionConfirmed = Boolean(formData.noReception);
+    if (!isEasyMode && !formData.signatureData && !noReceptionConfirmed && job?.tripType !== 'simple') {
       const resp = await new Promise(resolve => {
         showConfirm("No has firmado el acta. ¿Quieres cerrarla de todas formas y dejarla 'Sin Recepción'?", (ok) => resolve(ok));
       });
       if (!resp) return;
+      noReceptionConfirmed = true;
       setFormData(prev => ({ ...prev, noReception: true }));
     }
 
     setIsSubmitting(true);
     setProcessingAction('Iniciando subida...');
 
-    const runBackgroundProcess = async (syncTask = null, setProgress = () => { }) => {
+    const runBackgroundProcess = async (syncTask = null, setProgress = () => { }, noReceptionOverride = false) => {
       try {
         const isTrailer = String(job?.vehicleType || formData.vehicleType || '').toLowerCase().includes('arrastre');
         const cleanedFormData = { ...formData };
+        if (noReceptionOverride) {
+          cleanedFormData.noReception = true;
+        }
         if (isTrailer) {
           cleanedFormData.mileage = '';
           cleanedFormData.fuelLevel = null;
@@ -211,7 +217,7 @@ const ChecklistInner = ({ openCamera }) => {
 
         const formDataWithLocation = { ...cleanedFormData };
 
-        // Función para procesar y descontar gastos automáticamente
+        // Función para procesar y descontar gastos automáticamente (solo combustible declarado en checklist; PRT se rinde explícitamente)
         const processChecklistExpenses = async (finalData) => {
           const driverObj = drivers?.find(d => d.email === currentUserEmail);
           if (!driverObj || !driverObj.id) return;
@@ -224,17 +230,6 @@ const ChecklistInner = ({ openCamera }) => {
               createdAt: Date.now()
             });
             newBalance -= Number(finalData.fuelChargeAmount);
-          }
-          if (job.tripType === 'revision') {
-            const prtTotal = (Number(finalData.prtCostRevision) || 0) + (Number(finalData.prtCostInspeccion) || 0) + (Number(finalData.prtCostFrenos) || 0) + (Number(finalData.prtCostGases) || 0) + (Number(finalData.prtCostRechazoMecanico) || 0);
-            if (prtTotal > 0) {
-              await addDoc(collection(db, 'expenses'), {
-                driverId: driverObj.id, driverEmail: driverObj.email, driverName: driverObj.name,
-                type: 'expense', amount: prtTotal, detail: 'Trámite PRT (Auto-generado desde Checklist)',
-                jobId: job.id, deductedAmount: prtTotal, receiptImage: null, createdAt: Date.now()
-              });
-              newBalance -= prtTotal;
-            }
           }
           if (newBalance !== (driverObj.balance || 0)) {
             await updateDoc(doc(db, 'drivers', driverObj.id), { balance: newBalance });
@@ -277,8 +272,11 @@ const ChecklistInner = ({ openCamera }) => {
           }
         };
 
+        let uploadHadErrors = false;
         if (isQuick) {
-          const finalData = await syncFilesToStorage(formDataWithLocation, setProgress);
+          const syncRes = await syncFilesToStorage(formDataWithLocation, setProgress);
+          const finalData = syncRes?.finalData || syncRes;
+          uploadHadErrors = Boolean(syncRes?.hasUploadErrors);
           const driverObj = drivers?.find(d => d.email === currentUserEmail) || { name: currentUserEmail };
           await setDoc(doc(db, 'transport_jobs', `quick_${Date.now()}`), {
             status: 'completed', client: finalData.client === 'OTRO' ? finalData.manualClient : finalData.client,
@@ -331,7 +329,9 @@ const ChecklistInner = ({ openCamera }) => {
           try { await updateDoc(doc(db, 'transport_jobs', job.id), updates); } catch { /* Ignorar error no crítico de draft */ }
 
           // Subir fotos
-          const finalData = await syncFilesToStorage(formDataWithLocation, setProgress);
+          const syncRes = await syncFilesToStorage(formDataWithLocation, setProgress);
+          const finalData = syncRes?.finalData || syncRes;
+          uploadHadErrors = Boolean(syncRes?.hasUploadErrors);
 
           const finalJobUpdates = {
             checklist: finalData, status: 'completed', completedAt: Date.now(), draft: null
@@ -355,8 +355,17 @@ const ChecklistInner = ({ openCamera }) => {
           await saveVehicleDocs(finalData);
         }
 
-        if (clearLocalDraft) await clearLocalDraft();
-        if (syncTask) syncTask.finish();
+        if (!uploadHadErrors && clearLocalDraft) {
+          await clearLocalDraft();
+        }
+        if (uploadHadErrors) {
+          const uploadWarn = new Error('[ERR-UPLOAD-PARTIAL-01] Algunas fotos no pudieron subirse; el respaldo local se conservó.');
+          if (syncTask) syncTask.error(uploadWarn);
+          else showAlert('⚠️ [ERR-UPLOAD-PARTIAL-01] Checklist guardado, pero algunas fotos fallaron al subir. Conservamos tu respaldo local.');
+        } else if (syncTask) {
+          syncTask.finish();
+        }
+        return !uploadHadErrors;
       } catch (err) {
         console.error("[ERR-BG-SYNC-01] Error en background sync:", err);
         if (syncTask) syncTask.error(err);
@@ -380,15 +389,17 @@ const ChecklistInner = ({ openCamera }) => {
       };
 
       // Iniciar proceso sin await
-      runBackgroundProcess(syncTask, setBgProgress);
+      runBackgroundProcess(syncTask, setBgProgress, noReceptionConfirmed);
     } else {
       try {
-        await runBackgroundProcess(null, setUploadProgress);
-        showAlert(
-          isEasyMode
-            ? '✅ ¡Fotos del vehículo guardadas correctamente!'
-            : `✅ ¡Completaste el ${calculateProgress()}% del Checklist! Guardado Correctamente.`
-        );
+        const allClean = await runBackgroundProcess(null, setUploadProgress, noReceptionConfirmed);
+        if (allClean) {
+          showAlert(
+            isEasyMode
+              ? '✅ ¡Fotos del vehículo guardadas correctamente!'
+              : `✅ ¡Completaste el ${calculateProgress()}% del Checklist! Guardado Correctamente.`
+          );
+        }
         onComplete();
       } catch (err) {
         console.error("[ERR-SAVE-02] Error global al guardar checklist:", err);

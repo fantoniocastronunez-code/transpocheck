@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import { Clock, XCircle, CheckCircle, Car, Users } from 'lucide-react';
 import LicensePlateBadge from '../ui/LicensePlateBadge';
+import { authFetch } from '../../utils/apiClient';
 
 export default function RelayAcceptView({ jobId, db, currentUserEmail, drivers }) {
   const navigate = useNavigate(); 
@@ -42,25 +43,26 @@ export default function RelayAcceptView({ jobId, db, currentUserEmail, drivers }
 
       // Disparamos aviso silencioso al admin
       const previousDriverName = drivers.find(d => d.email === job.acceptedByEmail)?.name || job.acceptedByEmail;
-      fetch('/api/notify-admin', {
+      authFetch('/api/notify-admin', {
          method: 'POST',
          headers: { 'Content-Type': 'application/json' },
          body: JSON.stringify({
             type: 'relay',
             driverName: myDriver?.name || currentUserEmail,
             jobDetails: {
-               client: previousDriverName, // Usamos el campo client para meter al conductor que entregó
+               previousDriverName,
+               client: job.client || previousDriverName,
                vehicle: `${job.brand || ''} ${job.model || ''}`.trim() || 'Vehículo',
                plate: job.plate || job.vin || 'S/N',
                origin: 'Traspaso en Ruta'
             }
          })
-      }).catch(err => console.warn("Aviso de relevo al admin falló:", err));
+      }).catch(err => console.warn("[ERR-RELAY-NOTIFY-01] Aviso de relevo al admin falló:", err));
       
       navigate('/');
     } catch (error) {
-      console.error(error);
-      setStatusMsg('Error al transferir: ' + error.message);
+      console.error("[ERR-RELAY-01]", error);
+      setStatusMsg('[ERR-RELAY-01] Error al transferir: ' + error.message);
     }
   };
 

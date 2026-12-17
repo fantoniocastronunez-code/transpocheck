@@ -5,7 +5,7 @@ import {
     DollarSign, Download, ChevronLeft, ChevronRight, Calendar, Shield, Settings,
     RefreshCw, Trash2, Database
 } from 'lucide-react';
-import { getVehicleIdentifierLabel } from '../../utils/helpers';
+import { getVehicleIdentifierLabel, normalizeVehicleTypeSlug } from '../../utils/helpers';
 import { 
     getMonthKey, 
     parseDist, 
@@ -175,8 +175,11 @@ export default function StatsView({ jobs = [], drivers = [], db, showAlert, show
         const filtered = (stats.monthlyJobs || []).filter(j => {
             const matchesDriver = (j.driverName === driverName) || 
                 (Array.isArray(drivers) && drivers.find(d => d.email === j.driverEmail)?.name === driverName);
-            const vType = (j.vehicleType || 'auto').toLowerCase();
-            return matchesDriver && vType === categoryKey;
+            const rawVType = (j.vehicleType || 'auto').toLowerCase();
+            const normVType = rawVType === 'servicio'
+                ? 'servicio'
+                : (normalizeVehicleTypeSlug(rawVType, 'auto') === 'camion' ? 'camion_simple' : normalizeVehicleTypeSlug(rawVType, 'auto'));
+            return matchesDriver && normVType === categoryKey;
         });
         setModalData({ title: `${categoryLabel} - ${driverName}`, jobs: filtered });
     };
@@ -581,7 +584,7 @@ export default function StatsView({ jobs = [], drivers = [], db, showAlert, show
                                                     {j.client || 'Sin cliente'}
                                                 </p>
                                                 <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-0.5 uppercase tracking-wide">
-                                                    {(j.operationMode === 'servicio' || !!j.description) 
+                                                    {(j.operationMode === 'servicio' || j.tripType === 'simple' || (!j.operationMode && !j.destination && !!j.description))
                                                         ? (j.associatedVehicle || j.description || 'Servicio en Terreno') 
                                                         : `${j.brand || 'S/MARCA'} ${j.model || ''}`}
                                                 </p>
@@ -602,7 +605,7 @@ export default function StatsView({ jobs = [], drivers = [], db, showAlert, show
                                         
                                         {/* RUTA O DESCRIPCIÓN */}
                                         <div className="bg-slate-50 dark:bg-slate-800/60 rounded-xl p-3 mb-3 border border-slate-100 dark:border-slate-800 space-y-2 ml-1.5">
-                                            {(j.operationMode === 'servicio' || !!j.description) ? (
+                                            {(j.operationMode === 'servicio' || j.tripType === 'simple' || (!j.operationMode && !j.destination && !!j.description)) ? (
                                                 <>
                                                     <div className="flex items-start gap-2.5">
                                                         <div className="bg-sky-100 dark:bg-sky-900/40 p-1.5 rounded-full shrink-0"><Settings className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400"/></div>

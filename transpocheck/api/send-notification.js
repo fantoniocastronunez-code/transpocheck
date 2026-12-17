@@ -1,64 +1,61 @@
-import { getApps, initializeApp, cert } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
-
-// --- OPTIMIZACIÓN: Inicialización Segura (Evita caídas del servidor por credenciales mal parseadas) ---
-try {
-  if (getApps().length === 0) {
-    initializeApp({
-      credential: cert({
-        projectId: process.env.FIREBASE_PROJECT_ID,
-        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-        // Limpiamos los saltos de línea estrictamente (necesario en Vercel y variables de entorno crudas)
-        privateKey: process.env.FIREBASE_PRIVATE_KEY ? process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n') : '',
-      }),
-    });
-  }
-} catch (error) {
-  console.error('CRÍTICO: Error inicializando Firebase Admin para Push Notifications', error);
-}
+import { getAdminAuth, verifyStaffRequest } from './_lib/security.js';
 
 export default async function handler(req, res) {
-  // Solo permitimos peticiones POST
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Método no permitido' });
+    return res.status(405).json({ error: '[ERR-API-PUSH-405] Método no permitido' });
   }
 
-  // --- NUEVO: Atrapamos también 'data' por si queremos enviar información extra oculta en la push ---
-  const { tokens, title, body, data = {} } = req.body;
+  const caller = await verifyStaffRequest(req, res);
+  if (!caller) return;
+
+  const { tokens, title, body, data = {} } = req.body || {};
 
   if (!tokens || !Array.isArray(tokens) || tokens.length === 0) {
-    return res.status(400).json({ error: 'No se enviaron tokens válidos de destino' });
+    return res.status(400).json({ error: '[ERR-API-PUSH-VAL-01] No se enviaron tokens válidos de destino' });
+  }
+
+  const cleanTokens = tokens
+    .filter((t) => typeof t === 'string' && t.trim().length > 10)
+    .slice(0, 500);
+
+  if (cleanTokens.length === 0) {
+    return res.status(400).json({ error: '[ERR-API-PUSH-VAL-02] Tokens inválidos' });
   }
 
   try {
-    // Construcción del Payload moderno para Firebase Cloud Messaging (FCM)
+    // Asegura inicialización de Firebase Admin
+    getAdminAuth();
+
+    const safeData = {};
+    if (data && typeof data === 'object') {
+      for (const [k, v] of Object.entries(data)) {
+        safeData[String(k)] = String(v ?? '');
+      }
+    }
+
     const message = {
-      notification: { 
-        title, 
-        body 
+      notification: {
+        title: String(title || 'LogisticAPP'),
+        body: String(body || ''),
       },
-      // Agregamos data (útil para que el celular sepa qué pantalla abrir al tocar la notificación)
       data: {
-        click_action: "FLUTTER_NOTIFICATION_CLICK",
-        ...data
+        click_action: 'FLUTTER_NOTIFICATION_CLICK',
+        ...safeData,
       },
-      tokens: tokens, // Array de IDs de dispositivo a notificar
+      tokens: cleanTokens,
     };
 
-    // sendEachForMulticast es la función recomendada (y no deprecada) para enviar a múltiples dispositivos
     const response = await getMessaging().sendEachForMulticast(message);
-    
-    // Log para depuración interna en Vercel
     console.log(`Push enviadas: ${response.successCount} exitosas, ${response.failureCount} fallidas.`);
 
-    return res.status(200).json({ 
-      success: true, 
+    return res.status(200).json({
+      success: true,
       sent: response.successCount,
-      failed: response.failureCount
+      failed: response.failureCount,
     });
-    
   } catch (error) {
-    console.error('Error enviando notificaciones Push:', error);
-    return res.status(500).json({ error: 'Fallo interno al enviar las notificaciones Push' });
+    console.error('[ERR-API-PUSH-01] Error enviando notificaciones Push:', error);
+    return res.status(500).json({ error: '[ERR-API-PUSH-01] Fallo interno al enviar las notificaciones Push' });
   }
 }

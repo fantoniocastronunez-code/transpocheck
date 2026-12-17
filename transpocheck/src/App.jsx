@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
-import { signOut, signInWithPopup } from 'firebase/auth';
-import { doc, updateDoc, setDoc, onSnapshot, collection, getDocs } from 'firebase/firestore';
+import { signOut, signInWithPopup, signInWithCustomToken } from 'firebase/auth';
+import { doc, updateDoc, setDoc, onSnapshot } from 'firebase/firestore';
 
 import {
   Car, MapPin, CheckCircle, FileText, Download, Plus, User,
@@ -13,8 +13,9 @@ import {
 
 import { DevMenu } from './components/ui/DevMenu';
 import { ImageViewer } from './components/ui/ImageViewer';
-import { formatDateDisplay, safeStorageSet, safeStorageRemove, safeStorageSetJson, getAssignableDrivers } from './utils/helpers';
+import { formatDateDisplay, getLocalDateString, safeStorageSet, safeStorageRemove, safeStorageSetJson, getAssignableDrivers } from './utils/helpers';
 import { getPlatformConfig } from './utils/platformConfig';
+import { authFetch } from './utils/apiClient';
 
 const LazyUpdateFallback = () => {
   useEffect(() => {
@@ -107,7 +108,7 @@ function LogisticApp() {
   const signTrackId = rawSign ? rawSign.replace(/[^a-zA-Z0-9_-]/g, '') : null;
   const rawRelay = searchParams.get('relay');
   const relayJobId = rawRelay ? rawRelay.replace(/[^a-zA-Z0-9_-]/g, '') : null;
-  const APP_VERSION = "v1.3.44"; // IMPORTANT: Update this version string when making changes.
+  const APP_VERSION = "v1.3.45"; // IMPORTANT: Update this version string when making changes.
   const platformConfig = getPlatformConfig();
 
   // VARIABLES MÁGICAS: Atrapan lo que Android nos comparte desde CamScanner o Adobe Scan
@@ -191,6 +192,9 @@ function LogisticApp() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [portalClientClaim, setPortalClientClaim] = useState(null);
+  const [portalClaimChecked, setPortalClaimChecked] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [jobLimit, setJobLimit] = useState(300);
   const [showBroadcastAdmin, setShowBroadcastAdmin] = useState(false);
@@ -201,21 +205,56 @@ function LogisticApp() {
   const [directoryList, setDirectoryList] = useState([]); // <-- NUEVO: Memoria del Directorio
   const [prtList, setPrtList] = useState([]); // <-- NUEVO: Memoria PRT
 
-  // Carga el directorio en segundo plano de forma 100% segura
+  const {
+    user, actualUserEmail, currentUserEmail, isRealAdmin, isSuperAdmin, isQuoter,
+    adminPermissions,
+    jobs, drivers, expenses, vehicles, customClients, vehicleModels,
+    broadcast, dataLoaded, notificationsEnabled, requestNotificationPermission
+  } = useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAlert);
+
+  // Resolver si la sesión activa corresponde a un Custom Token de Portal Cliente
   useEffect(() => {
+    let active = true;
+    if (!user) {
+      setPortalClientClaim(null);
+      setPortalClaimChecked(true);
+      return;
+    }
+    if (actualUserEmail || user.isAnonymous) {
+      setPortalClientClaim(null);
+      setPortalClaimChecked(true);
+      return;
+    }
+    setPortalClaimChecked(false);
+    user.getIdTokenResult()
+      .then((res) => {
+        if (!active) return;
+        const cName = res?.claims?.isClientPortal ? (res.claims.clientName || null) : null;
+        setPortalClientClaim(cName);
+        setPortalClaimChecked(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setPortalClientClaim(null);
+        setPortalClaimChecked(true);
+      });
+    return () => { active = false; };
+  }, [user, actualUserEmail]);
+
+  // Carga el directorio en segundo plano solo para equipo interno autenticado
+  useEffect(() => {
+    if (!user || !actualUserEmail) return;
     import('firebase/firestore').then(({ getDocs, collection, addDoc }) => {
       getDocs(collection(db, 'directory')).then(snap => setDirectoryList(snap.docs.map(d => d.data()))).catch(() => { });
       getDocs(collection(db, 'prts')).then(snap => {
         const prts = snap.docs.map(d => d.data());
         setPrtList(prts);
-        // Auto-agregar PRT Santa Margarita solo si no hay ninguna planta guardada
-        // (así no reaparece si el usuario la elimina desde el selector)
         if (prts.length === 0) {
           addDoc(collection(db, 'prts'), { name: 'PRT Santa Margarita' }).catch(console.error);
         }
       }).catch(() => { });
     });
-  }, [db]);
+  }, [user, actualUserEmail]);
 
   // NUEVO: ESTADO GLOBAL DE COLA EN SEGUNDO PLANO
   const [syncQueue, setSyncQueue] = useState([]);
@@ -266,18 +305,9 @@ function LogisticApp() {
 
   const showConfirm = (message, onConfirm) => setDialogConfig({ type: 'confirm', message, onConfirm });
 
-  // EL HOOK QUE HACE TODO EL TRABAJO SUCIO
-  const {
-    user, actualUserEmail, currentUserEmail, isRealAdmin, isSuperAdmin, isQuoter,
-    adminPermissions,
-    jobs, drivers, expenses, vehicles, customClients, vehicleModels,
-    broadcast, dataLoaded, notificationsEnabled, requestNotificationPermission
-  } = useFirebase(activeRole, simulatedDriverEmail, jobLimit, showAlert);
-
-  // NUEVO: Estado en Tiempo Real para la Bandeja de Entrada de PDFs
   const [inboxDocs, setInboxDocs] = useState([]);
   useEffect(() => {
-    if (!db || !currentUserEmail) return;
+    if (!db || !currentUserEmail || !actualUserEmail) return;
     let unsub = () => { };
     import('firebase/firestore').then(({ query, collection, where, onSnapshot }) => {
       const q = query(collection(db, 'inbox'), where('userEmail', '==', currentUserEmail));
@@ -323,7 +353,7 @@ function LogisticApp() {
     const checkAndForceUpdate = () => {
       const now = new Date();
       const currentHour = now.getHours();
-      const dateString = now.toISOString().split('T')[0];
+      const dateString = getLocalDateString(now);
       const lastUpdate = localStorage.getItem('last_daily_refresh');
 
       // Solo si la app quedó abierta de madrugada (3:00 AM - 4:59 AM)
@@ -432,11 +462,36 @@ function LogisticApp() {
     return (
       <>
         {globalStyles}
-        <TrackingView clientName={simulatedClient} db={db} onBack={() => { setActiveRole('admin'); setRoleMenuOpen(false); }} darkMode={darkMode} setDarkMode={setDarkMode} />
+        <TrackingView clientName={simulatedClient} db={db} isBypassAuth={true} onBack={() => { setActiveRole('admin'); setRoleMenuOpen(false); }} darkMode={darkMode} setDarkMode={setDarkMode} />
       </>
     );
   }
-  // --- NUEVO: SI EL USUARIO LOGUEADO ES UN CLIENTE REAL (Y NO ES ADMIN) ---
+  // --- NUEVO: SI EL USUARIO LOGUEADO ES UN CLIENTE REAL (GOOGLE O CUSTOM TOKEN PORTAL) ---
+  if (user && !actualUserEmail && !user.isAnonymous) {
+    if (!portalClaimChecked) {
+      return (
+        <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col items-center justify-center p-4">
+          <div className="w-10 h-10 border-2 border-slate-200 dark:border-slate-800 border-t-blue-600 rounded-full animate-spin mb-3"></div>
+          <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">Validando acceso al portal...</p>
+        </div>
+      );
+    }
+    if (portalClientClaim) {
+      return (
+        <>
+          {globalStyles}
+          <TrackingView
+            clientName={portalClientClaim}
+            db={db}
+            isBypassAuth={true}
+            onLogout={() => signOut(auth)}
+            darkMode={darkMode}
+            setDarkMode={setDarkMode}
+          />
+        </>
+      );
+    }
+  }
   if (user && loggedClientRecord && !isRealAdmin) {
     return (
       <>
@@ -444,6 +499,7 @@ function LogisticApp() {
         <TrackingView
           clientName={loggedClientRecord.name}
           db={db}
+          isBypassAuth={true}
           onLogout={() => signOut(auth)}
           darkMode={darkMode}
           setDarkMode={setDarkMode}
@@ -491,41 +547,40 @@ function LogisticApp() {
           {/* SECCIÓN 1: ACCESO DIRECTO PARA CLIENTES */}
           <div className="mt-8 mb-6">
             <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2.5 text-left">Portal de Clientes</p>
+            {loginError && (
+              <div className="mb-3 p-3 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-xs font-semibold text-red-700 dark:text-red-400 text-left">
+                {loginError}
+              </div>
+            )}
             <form onSubmit={async (e) => {
               e.preventDefault();
+              setLoginError('');
               const btn = e.nativeEvent.submitter;
               const originalText = btn.innerHTML;
               btn.innerHTML = 'Verificando acceso...';
               btn.disabled = true;
 
               const email = e.target.email.value.trim().toLowerCase();
+              const pin = e.target.pin.value.trim();
               try {
-                // Usamos las herramientas ya importadas arriba
-                const snap = await getDocs(collection(db, 'clients'));
-                let foundClient = null;
-
-                snap.forEach(doc => {
-                  const data = doc.data();
-                  if (data.email) {
-                    const allowedEmails = data.email.split(',').map(em => em.trim().toLowerCase());
-                    if (allowedEmails.includes(email)) {
-                      foundClient = data.name;
-                    }
-                  }
+                const res = await fetch('/api/client-portal-auth', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ email, pin })
                 });
-
-                if (foundClient) {
-                  // CORRECCIÓN CLAVE: Guardamos el correo en el navegador para que TrackingView sepa quién es y le pida su PIN
-                  safeStorageSet('logisticapp_user_email', email);
-                  navigate(`/?client=${encodeURIComponent(foundClient)}`);
-                } else {
-                  alert("El correo no está registrado ni asociado a ninguna empresa. Contacta al administrador.");
+                const data = await res.json();
+                if (!res.ok || !data?.customToken) {
+                  setLoginError(data?.error || '[ERR-PORTAL-LOGIN-01] Credenciales incorrectas. Verifica correo y PIN.');
                   btn.innerHTML = originalText;
                   btn.disabled = false;
+                  return;
                 }
+                await signInWithCustomToken(auth, data.customToken);
+                safeStorageSet('logisticapp_user_email', email);
+                navigate(`/?client=${encodeURIComponent(data.clientName)}`);
               } catch (err) {
-                console.error("Error de Firebase:", err);
-                alert("Error de Firebase: " + err.message);
+                console.error('[ERR-PORTAL-LOGIN-02] Error en portal cliente:', err);
+                setLoginError(`[ERR-PORTAL-LOGIN-02] Error de conexión: ${err.message || 'Intenta nuevamente'}`);
                 btn.innerHTML = originalText;
                 btn.disabled = false;
               }
@@ -536,6 +591,16 @@ function LogisticApp() {
                 placeholder="Ingresa tu correo autorizado..."
                 required
                 className="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 rounded-md text-sm font-medium text-slate-800 dark:text-slate-200 outline-none focus:border-blue-600 transition-colors"
+              />
+              <input
+                name="pin"
+                type="password"
+                inputMode="numeric"
+                minLength="4"
+                maxLength="12"
+                placeholder="PIN de acceso (ej: 0000)"
+                required
+                className="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 rounded-md text-sm font-mono font-medium text-slate-800 dark:text-slate-200 outline-none focus:border-blue-600 transition-colors"
               />
               <button type="submit" className="w-full bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white font-semibold py-2.5 rounded-md transition-colors text-sm flex items-center justify-center gap-2 disabled:opacity-70">
                 <Search className="w-4 h-4" /> Ingresar a mi portal
@@ -550,12 +615,13 @@ function LogisticApp() {
               disabled={isGoogleLoading}
               onClick={async () => {
                 if (isGoogleLoading) return;
+                setLoginError('');
                 setIsGoogleLoading(true);
                 try {
                   await signInWithPopup(auth, googleProvider);
                 } catch (e) {
                   if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') {
-                    alert("Error de Acceso: " + e.message);
+                    setLoginError(`[ERR-AUTH-GOOGLE-01] Error de Acceso: ${e.message}`);
                   }
                 } finally {
                   setIsGoogleLoading(false);
@@ -636,7 +702,7 @@ function LogisticApp() {
         </header>
         <main className="max-w-md mx-auto p-4 pt-20 pb-10">
           {myDriver ? (
-            <DriverOnboarding driver={myDriver} db={db} uploadImageToStorage={uploadImageToStorage} />
+            <DriverOnboarding driver={myDriver} db={db} showAlert={showAlert} uploadImageToStorage={uploadImageToStorage} />
           ) : (
             <div className="bg-white dark:bg-slate-900 p-8 rounded-lg border text-center space-y-4 shadow-xs border-slate-200 dark:border-slate-800">
               <div className="relative w-14 h-14 mx-auto">
@@ -775,15 +841,21 @@ function LogisticApp() {
 
                   {/* --- MATA-CACHÉ GLOBAL (SÓLO PARA ADMINISTRADORES) --- */}
                   {activeRole === 'admin' && (
-                    <div className="pt-1 w-full">
+                    <div className="pt-1 w-full space-y-1.5">
+                      <button onClick={() => {
+                        setSettingsOpen(false);
+                        setShowBroadcastAdmin(true);
+                      }} className="w-full py-2 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 rounded-md text-xs font-semibold transition-colors flex justify-center items-center gap-2">
+                        <Megaphone className="w-3.5 h-3.5" /> Comunicado Global
+                      </button>
                       <button onClick={() => {
                         showConfirm("¿Forzar a todos los celulares de la flota a recargarse y actualizarse en este mismo instante?", async () => {
                           try {
                             await setDoc(doc(db, 'system_config', 'force_refresh'), { timestamp: Date.now() });
                             showAlert("✅ Orden de actualización enviada a toda la flota.");
                           } catch (err) {
-                            console.error(err);
-                            showAlert("Error al enviar la orden.");
+                            console.error("[ERR-FORCE-REFRESH-01]", err);
+                            showAlert("❌ [ERR-FORCE-REFRESH-01] Error al enviar la orden.");
                           }
                         });
                       }} className="w-full py-2 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800/60 rounded-md text-xs font-semibold transition-colors flex justify-center items-center gap-2">
@@ -902,7 +974,7 @@ function LogisticApp() {
                       {adminPermissions?.manage_stats !== false && (
                         <button onClick={() => setAdminTab('stats')} className={`flex-1 flex justify-center items-center gap-1.5 px-3 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors ${adminTab === 'stats' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'}`}><Activity className="w-4 h-4" /> Estadísticas</button>
                       )}
-                      {(isSuperAdmin || adminPermissions?.manage_users || adminPermissions?.manage_clients || adminPermissions?.manage_vehicles || adminPermissions?.manage_directory || adminPermissions?.manage_tolls || adminPermissions?.manage_equipment) && (
+                      {(isSuperAdmin || adminPermissions?.manage_users || adminPermissions?.manage_clients || adminPermissions?.manage_vehicles || adminPermissions?.manage_directory || adminPermissions?.manage_tolls || adminPermissions?.manage_rt || adminPermissions?.manage_equipment) && (
                         <button onClick={() => setAdminTab('config')} className={`flex-1 flex justify-center items-center gap-1.5 px-3 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors ${adminTab === 'config' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'}`}><Truck className="w-4 h-4" /> Config</button>
                       )}
                       {adminPermissions?.manage_history !== false && (
@@ -934,7 +1006,7 @@ function LogisticApp() {
 
                     {adminTab === 'stats' && <div><StatsView jobs={jobs} drivers={drivers} vehicles={vehicles} allClientsList={allClientsList} db={db} showAlert={showAlert} showConfirm={showConfirm} /></div>}
 
-                    {isSuperAdmin && adminTab === 'config' && <div><ConfigView currentUserEmail={currentUserEmail} allClientsList={allClientsList} customClients={customClients} vehicles={vehicles} vehicleModels={vehicleModels} drivers={drivers} db={db} showAlert={showAlert} showConfirm={showConfirm} isSuperAdmin={isSuperAdmin} adminPermissions={adminPermissions} /></div>}
+                    {(isSuperAdmin || adminPermissions?.manage_users || adminPermissions?.manage_clients || adminPermissions?.manage_vehicles || adminPermissions?.manage_directory || adminPermissions?.manage_tolls || adminPermissions?.manage_rt || adminPermissions?.manage_equipment) && adminTab === 'config' && <div><ConfigView currentUserEmail={currentUserEmail} allClientsList={allClientsList} customClients={customClients} vehicles={vehicles} vehicleModels={vehicleModels} drivers={drivers} db={db} showAlert={showAlert} showConfirm={showConfirm} isSuperAdmin={isSuperAdmin} adminPermissions={adminPermissions} /></div>}
                   </>
                 ) : (
                   <div className="space-y-5">
@@ -1059,7 +1131,7 @@ function LogisticApp() {
                               const clientRecord = customClients.find(c => c.name === jobToUpdate?.client);
                               const targetEmail = clientRecord?.email?.split(',')[0]?.trim();
                               if (targetEmail) {
-                                fetch('/api/notify-client', {
+                                authFetch('/api/notify-client', {
                                   method: 'POST',
                                   headers: { 'Content-Type': 'application/json' },
                                   body: JSON.stringify({
@@ -1246,7 +1318,7 @@ function LogisticApp() {
               tripType: (typeof showRequestJob === 'string' && showRequestJob !== 'true') ? showRequestJob : 'traslado',
               status: finalStatus,
               createdAt: Date.now(),
-              scheduledDate: new Date().toISOString().split('T')[0],
+              scheduledDate: getLocalDateString(),
               assignedDrivers: autoAssign ? [{ id: myDriver?.id || 'auto', name: myDriver?.name || currentUserEmail, email: currentUserEmail }] : [],
               assignedEmails: autoAssign ? [currentUserEmail] : [],
               // Si el conductor lo pide, evitamos que se acepte automáticamente hasta que el admin lo apruebe
