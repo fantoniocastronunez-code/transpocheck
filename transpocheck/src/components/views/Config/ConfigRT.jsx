@@ -3,12 +3,18 @@ import { collection, addDoc, updateDoc, doc, deleteDoc, getDocs } from 'firebase
 import { ClipboardCheck, Plus, Save, Trash2, Edit2, Building2, CheckCircle2 } from 'lucide-react';
 import { formatMoney } from '../../../utils/helpers';
 
-const EMPTY_PRICES = {
-  revision: '',
-  gases: '',
-  inspeccion: '',
-  frenos: ''
-};
+const RT_PRICE_FIELDS = [
+  { key: 'revision', id: 'rt-price-revision', label: 'Revisión ($)', shortLabel: 'Rev' },
+  { key: 'gases', id: 'rt-price-gases', label: 'Gases ($)', shortLabel: 'Gases' },
+  { key: 'inspeccion', id: 'rt-price-inspeccion', label: 'Inspección Ocular ($)', shortLabel: 'Insp. Ocular' },
+  { key: 'frenos', id: 'rt-price-frenos', label: 'Certificados de Frenos ($)', shortLabel: 'Frenos' },
+  { key: 'rechazoMecanico', id: 'rt-price-rechazo-mecanico', label: 'Rechazo Mecánico ($)', shortLabel: 'Rech. Mecánico', fullWidth: true }
+];
+
+const EMPTY_PRICES = Object.fromEntries(RT_PRICE_FIELDS.map(f => [f.key, '']));
+
+const normalizeProcedurePrices = (pricesObj = {}) =>
+  Object.fromEntries(RT_PRICE_FIELDS.map(f => [f.key, Math.max(0, Number(pricesObj[f.key]) || 0)]));
 
 export default function ConfigRT({ db, showAlert, showConfirm }) {
   const [prtList, setPrtList] = useState([]);
@@ -29,12 +35,14 @@ export default function ConfigRT({ db, showAlert, showConfirm }) {
       return;
     }
     const p = plant.procedurePrices || {};
-    setPrices({
-      revision: p.revision !== undefined && p.revision !== null && p.revision !== '' ? String(p.revision) : '',
-      gases: p.gases !== undefined && p.gases !== null && p.gases !== '' ? String(p.gases) : '',
-      inspeccion: p.inspeccion !== undefined && p.inspeccion !== null && p.inspeccion !== '' ? String(p.inspeccion) : '',
-      frenos: p.frenos !== undefined && p.frenos !== null && p.frenos !== '' ? String(p.frenos) : ''
-    });
+    setPrices(
+      Object.fromEntries(
+        RT_PRICE_FIELDS.map(f => {
+          const val = p[f.key];
+          return [f.key, val !== undefined && val !== null && val !== '' ? String(val) : ''];
+        })
+      )
+    );
   }, []);
 
   const fetchPrts = useCallback(async (preferredId = null) => {
@@ -97,12 +105,7 @@ export default function ConfigRT({ db, showAlert, showConfirm }) {
     setIsSaving(true);
     try {
       const payload = {
-        procedurePrices: {
-          revision: Math.max(0, Number(prices.revision) || 0),
-          gases: Math.max(0, Number(prices.gases) || 0),
-          inspeccion: Math.max(0, Number(prices.inspeccion) || 0),
-          frenos: Math.max(0, Number(prices.frenos) || 0)
-        },
+        procedurePrices: normalizeProcedurePrices(prices),
         updatedAt: Date.now()
       };
 
@@ -135,12 +138,7 @@ export default function ConfigRT({ db, showAlert, showConfirm }) {
         comuna: newPlantComuna.trim(),
         address: newPlantAddress.trim(),
         plusCode: newPlantPlusCode.trim(),
-        procedurePrices: {
-          revision: Math.max(0, Number(prices.revision) || 0),
-          gases: Math.max(0, Number(prices.gases) || 0),
-          inspeccion: Math.max(0, Number(prices.inspeccion) || 0),
-          frenos: Math.max(0, Number(prices.frenos) || 0)
-        },
+        procedurePrices: normalizeProcedurePrices(prices),
         createdAt: Date.now()
       });
       setNewPlantName('');
@@ -285,73 +283,25 @@ export default function ConfigRT({ db, showAlert, showConfirm }) {
               Valores por Trámite {selectedPlant ? `— ${selectedPlant.name}` : ''}
             </div>
 
-            <div className="space-y-1">
-              <label htmlFor="rt-price-revision" className="text-[11px] font-bold text-slate-700 dark:text-slate-300 ml-1">
-                Revisión ($)
-              </label>
-              <input
-                id="rt-price-revision"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                step="1"
-                value={prices.revision}
-                onChange={(e) => setPrices(p => ({ ...p, revision: e.target.value }))}
-                placeholder="0"
-                className="w-full border border-indigo-200 dark:border-indigo-800/60 p-2.5 rounded-lg text-sm font-mono font-bold bg-white dark:bg-slate-900 outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="rt-price-gases" className="text-[11px] font-bold text-slate-700 dark:text-slate-300 ml-1">
-                Gases ($)
-              </label>
-              <input
-                id="rt-price-gases"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                step="1"
-                value={prices.gases}
-                onChange={(e) => setPrices(p => ({ ...p, gases: e.target.value }))}
-                placeholder="0"
-                className="w-full border border-indigo-200 dark:border-indigo-800/60 p-2.5 rounded-lg text-sm font-mono font-bold bg-white dark:bg-slate-900 outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="rt-price-inspeccion" className="text-[11px] font-bold text-slate-700 dark:text-slate-300 ml-1">
-                Inspección Ocular ($)
-              </label>
-              <input
-                id="rt-price-inspeccion"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                step="1"
-                value={prices.inspeccion}
-                onChange={(e) => setPrices(p => ({ ...p, inspeccion: e.target.value }))}
-                placeholder="0"
-                className="w-full border border-indigo-200 dark:border-indigo-800/60 p-2.5 rounded-lg text-sm font-mono font-bold bg-white dark:bg-slate-900 outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="rt-price-frenos" className="text-[11px] font-bold text-slate-700 dark:text-slate-300 ml-1">
-                Certificados de Frenos ($)
-              </label>
-              <input
-                id="rt-price-frenos"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                step="1"
-                value={prices.frenos}
-                onChange={(e) => setPrices(p => ({ ...p, frenos: e.target.value }))}
-                placeholder="0"
-                className="w-full border border-indigo-200 dark:border-indigo-800/60 p-2.5 rounded-lg text-sm font-mono font-bold bg-white dark:bg-slate-900 outline-none focus:border-indigo-500"
-              />
-            </div>
+            {RT_PRICE_FIELDS.map(field => (
+              <div key={field.key} className={`space-y-1 ${field.fullWidth ? 'sm:col-span-2' : ''}`}>
+                <label htmlFor={field.id} className="text-[11px] font-bold text-slate-700 dark:text-slate-300 ml-1 block">
+                  {field.label}
+                </label>
+                <input
+                  id={field.id}
+                  name={field.key}
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  step="1"
+                  value={prices[field.key]}
+                  onChange={(e) => setPrices(p => ({ ...p, [field.key]: e.target.value }))}
+                  placeholder="0"
+                  className="w-full min-h-[44px] border border-indigo-200 dark:border-indigo-800/60 p-2.5 rounded-lg text-sm font-mono font-bold bg-white dark:bg-slate-900 outline-none focus:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+                />
+              </div>
+            ))}
           </div>
 
           <button
@@ -381,11 +331,7 @@ export default function ConfigRT({ db, showAlert, showConfirm }) {
           ) : (
             prtList.map(plant => {
               const p = plant.procedurePrices || {};
-              const rev = Number(p.revision) || 0;
-              const gases = Number(p.gases) || 0;
-              const insp = Number(p.inspeccion) || 0;
-              const frenos = Number(p.frenos) || 0;
-              const hasAnyPrice = rev > 0 || gases > 0 || insp > 0 || frenos > 0;
+              const hasAnyPrice = RT_PRICE_FIELDS.some(f => (Number(p[f.key]) || 0) > 0);
               const isSelected = plant.id === selectedPrtId;
 
               return (
@@ -421,18 +367,14 @@ export default function ConfigRT({ db, showAlert, showConfirm }) {
                     )}
 
                     <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px] font-mono">
-                      <span className="bg-white dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded px-2 py-1 text-slate-700 dark:text-slate-300">
-                        Rev: <strong>{formatMoney(rev)}</strong>
-                      </span>
-                      <span className="bg-white dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded px-2 py-1 text-slate-700 dark:text-slate-300">
-                        Gases: <strong>{formatMoney(gases)}</strong>
-                      </span>
-                      <span className="bg-white dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded px-2 py-1 text-slate-700 dark:text-slate-300">
-                        Insp. Ocular: <strong>{formatMoney(insp)}</strong>
-                      </span>
-                      <span className="bg-white dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded px-2 py-1 text-slate-700 dark:text-slate-300">
-                        Frenos: <strong>{formatMoney(frenos)}</strong>
-                      </span>
+                      {RT_PRICE_FIELDS.map(field => (
+                        <span
+                          key={field.key}
+                          className={`bg-white dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded px-2 py-1 text-slate-700 dark:text-slate-300 ${field.fullWidth ? 'col-span-2' : ''}`}
+                        >
+                          {field.shortLabel}: <strong>{formatMoney(Number(p[field.key]) || 0)}</strong>
+                        </span>
+                      ))}
                     </div>
                   </div>
 

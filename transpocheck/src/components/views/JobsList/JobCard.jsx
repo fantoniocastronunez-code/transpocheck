@@ -606,6 +606,11 @@ export default function JobCard({ j, ...props }) {
                 {j.tripType === 'revision' ? getRtFinalDestination(j) : j.destination}
               </p>
             )}
+            {j.tripType === 'revision' && j.rtData?.isRejection && (
+              <p className="truncate font-bold uppercase text-red-700 dark:text-red-400">
+                POR RECHAZO: {j.rtData.rejectionType === 'mecanico' ? 'MECÁNICO' : 'VISUAL'}{j.rtData.rejectionReason ? ` (${j.rtData.rejectionReason})` : ''}
+              </p>
+            )}
           </div>
         )}
 
@@ -881,6 +886,13 @@ export default function JobCard({ j, ...props }) {
                 <div className="relative inline-block bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-2.5 py-0.5 rounded">
                   <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
                     1RA PARADA: {j.destination ? j.destination.split(' -> ')[0] : 'PRT'}
+                  </p>
+                </div>
+              )}
+              {j.tripType === 'revision' && j.rtData?.isRejection && (
+                <div className="relative inline-block bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 px-2.5 py-0.5 rounded">
+                  <p className="text-[10px] font-bold text-red-700 dark:text-red-400 uppercase tracking-wider">
+                    POR RECHAZO: {j.rtData.rejectionType === 'mecanico' ? 'MECÁNICO' : 'VISUAL'}{j.rtData.rejectionReason ? ` · ${j.rtData.rejectionReason}` : ''}
                   </p>
                 </div>
               )}

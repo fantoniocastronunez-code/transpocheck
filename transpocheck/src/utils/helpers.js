@@ -249,6 +249,17 @@ export const getRouteStr = (j) => {
   return route;
 };
 
+export const getRtProcedureCosts = (j) => {
+  const planPrices = j?.rtData?.procedurePrices || {};
+  const rev = Number(j?.checklist?.prtCostRevision || 0) || (j?.rtData?.revision ? Number(planPrices.revision || 0) : 0);
+  const insp = Number(j?.checklist?.prtCostInspeccion || 0) || (j?.rtData?.inspeccion ? Number(planPrices.inspeccion || 0) : 0);
+  const frenos = Number(j?.checklist?.prtCostFrenos || 0) || (j?.rtData?.frenos ? Number(planPrices.frenos || 0) : 0);
+  const gases = Number(j?.checklist?.prtCostGases || 0) || (j?.rtData?.gases ? Number(planPrices.gases || 0) : 0);
+  const rechazoMec = Number(j?.checklist?.prtCostRechazoMecanico || 0) || (j?.rtData?.rechazoMecanico ? Number(planPrices.rechazoMecanico || 0) : 0);
+  const total = rev + insp + frenos + gases + rechazoMec;
+  return { rev, insp, frenos, gases, rechazoMec, total };
+};
+
 export const getExtraWappTxt = (j) => {
   let t = '';
   if (j.checklist?.hasWaitTime) t += `\nTIEMPO DE ESPERA: ${j.checklist.waitTime || 'Sí'}`;
@@ -266,13 +277,16 @@ export const getExtraWappTxt = (j) => {
   }
 
   if (j.tripType === 'revision') {
-    const planPrices = j.rtData?.procedurePrices || {};
-    const rev = Number(j.checklist?.prtCostRevision || 0) || (j.rtData?.revision ? Number(planPrices.revision || 0) : 0);
-    const insp = Number(j.checklist?.prtCostInspeccion || 0) || (j.rtData?.inspeccion ? Number(planPrices.inspeccion || 0) : 0);
-    const frenos = Number(j.checklist?.prtCostFrenos || 0) || (j.rtData?.frenos ? Number(planPrices.frenos || 0) : 0);
-    const gases = Number(j.checklist?.prtCostGases || 0) || (j.rtData?.gases ? Number(planPrices.gases || 0) : 0);
-    const prtTotal = rev + insp + frenos + gases;
+    const { rev, insp, frenos, gases, rechazoMec, total: prtTotal } = getRtProcedureCosts(j);
     const fmtClp = (val) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(val);
+
+    if (j.rtData?.isRejection) {
+      const tipoRechazo = j.rtData.rejectionType === 'mecanico' ? 'Mecánico' : (j.rtData.rejectionType === 'visual' ? 'Visual' : '');
+      const reasonTxt = j.rtData.rejectionReason ? ` (${j.rtData.rejectionReason})` : '';
+      if (tipoRechazo || reasonTxt) {
+        t += `\nVA POR RECHAZO: ${tipoRechazo}${reasonTxt}`;
+      }
+    }
 
     if (prtTotal > 0) {
       t += `\nVALOR PRT TOTAL: ${fmtClp(prtTotal)}`;
@@ -280,6 +294,7 @@ export const getExtraWappTxt = (j) => {
       if (gases > 0) t += `\nGases: ${fmtClp(gases)}`;
       if (insp > 0) t += `\nInspección Ocular: ${fmtClp(insp)}`;
       if (frenos > 0) t += `\nCertificados de Frenos: ${fmtClp(frenos)}`;
+      if (rechazoMec > 0) t += `\nRechazo Mecánico: ${fmtClp(rechazoMec)}`;
     }
   }
 

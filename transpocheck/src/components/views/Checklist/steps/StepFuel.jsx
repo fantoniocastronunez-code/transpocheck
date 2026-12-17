@@ -175,9 +175,12 @@ export const StepFuel = ({ openCamera }) => {
             <CurrencyInput label="Inspección Visual" placeholder="$0" value={formData.prtCostInspeccion} onChange={v => setF('prtCostInspeccion', v)} />
             <CurrencyInput label="Frenos" placeholder="$0" value={formData.prtCostFrenos} onChange={v => setF('prtCostFrenos', v)} />
             <CurrencyInput label="Gases" placeholder="$0" value={formData.prtCostGases} onChange={v => setF('prtCostGases', v)} />
+            <div className="col-span-2">
+              <CurrencyInput label="Rechazo Mecánico" placeholder="$0" value={formData.prtCostRechazoMecanico} onChange={v => setF('prtCostRechazoMecanico', v)} />
+            </div>
           </div>
           <div className="pt-2">
-             <p className="text-xs font-semibold text-slate-500">Total Trámite: <span className="font-mono font-bold text-slate-900 dark:text-slate-100">${((formData.prtCostRevision||0)+(formData.prtCostInspeccion||0)+(formData.prtCostFrenos||0)+(formData.prtCostGases||0)).toLocaleString('es-CL')}</span></p>
+             <p className="text-xs font-semibold text-slate-500">Total Trámite: <span className="font-mono font-bold text-slate-900 dark:text-slate-100">${((formData.prtCostRevision||0)+(formData.prtCostInspeccion||0)+(formData.prtCostFrenos||0)+(formData.prtCostGases||0)+(formData.prtCostRechazoMecanico||0)).toLocaleString('es-CL')}</span></p>
           </div>
         </div>
       )}

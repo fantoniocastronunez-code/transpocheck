@@ -227,7 +227,7 @@ const ChecklistInner = ({ openCamera }) => {
             newBalance -= Number(finalData.fuelChargeAmount);
           }
           if (job.tripType === 'revision') {
-            const prtTotal = (Number(finalData.prtCostRevision) || 0) + (Number(finalData.prtCostInspeccion) || 0) + (Number(finalData.prtCostFrenos) || 0) + (Number(finalData.prtCostGases) || 0);
+            const prtTotal = (Number(finalData.prtCostRevision) || 0) + (Number(finalData.prtCostInspeccion) || 0) + (Number(finalData.prtCostFrenos) || 0) + (Number(finalData.prtCostGases) || 0) + (Number(finalData.prtCostRechazoMecanico) || 0);
             if (prtTotal > 0) {
               await addDoc(collection(db, 'expenses'), {
                 driverId: driverObj.id, driverEmail: driverObj.email, driverName: driverObj.name,
