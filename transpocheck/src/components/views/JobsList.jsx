@@ -1441,10 +1441,168 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
     return summary;
   };
 
+  const consolidateAndDeleteJobs = async (jobsList) => {
+    // 1. Agrupar traslados a eliminar por mes para resguardo independiente permanente en estadísticas
+    const { getDoc, setDoc } = await import('firebase/firestore');
+    const jobsByMonth = {};
+
+    jobsList.forEach(j => {
+      if (j.status === 'completed' || j.status === 'failed') {
+        const key = getMonthKey(j.completedAt || j.createdAt);
+        if (key) {
+          if (!jobsByMonth[key]) jobsByMonth[key] = [];
+          jobsByMonth[key].push(j);
+        }
+      }
+    });
+
+    // Guardar estadísticas estáticas y resúmenes ligeros en monthly_stats (sin fotos ni checklists pesados)
+    for (const [monthKey, monthJobs] of Object.entries(jobsByMonth)) {
+      try {
+        const statRef = doc(db, 'monthly_stats', monthKey);
+        const statSnap = await getDoc(statRef);
+        let jobsSummary = statSnap.exists() ? (statSnap.data().jobsSummary || {}) : {};
+
+        monthJobs.forEach(j => {
+          const lw = extractLightweightJob(j, drivers);
+          if (lw && lw.id) {
+            jobsSummary[lw.id] = lw;
+          }
+        });
+
+        const calculatedStats = calculateStatsFromLightweightJobs(Object.values(jobsSummary));
+        await setDoc(statRef, {
+          monthKey,
+          updatedAt: Date.now(),
+          stats: calculatedStats,
+          jobsSummary
+        }, { merge: true });
+      } catch (errMonth) {
+        console.error(`[ERR-PURGE-STATS-${monthKey}] Error resguardando estadísticas del mes:`, errMonth);
+      }
+    }
+
+    // --- PROTECCIÓN MÁXIMA DE FOTOS DE DOCUMENTOS DE VEHÍCULOS ---
+    const protectedDocUrls = new Set();
+    if (Array.isArray(vehicles)) {
+      vehicles.forEach(v => {
+        if (v?.docsPhotos && typeof v.docsPhotos === 'object') {
+          Object.values(v.docsPhotos).forEach(u => {
+            if (typeof u === 'string' && u.trim()) protectedDocUrls.add(u.trim());
+          });
+        }
+        ['soapPhoto', 'rtPhoto', 'gasesPhoto', 'padronPhoto', 'permisoPhoto'].forEach(f => {
+          if (typeof v?.[f] === 'string' && v[f].trim()) protectedDocUrls.add(v[f].trim());
+        });
+      });
+    }
+
+    try {
+      const vehiclesSnap = await getDocs(collection(db, 'vehicles'));
+      vehiclesSnap.docs.forEach(docSnap => {
+        const v = docSnap.data();
+        if (v?.docsPhotos && typeof v.docsPhotos === 'object') {
+          Object.values(v.docsPhotos).forEach(u => {
+            if (typeof u === 'string' && u.trim()) protectedDocUrls.add(u.trim());
+          });
+        }
+        ['soapPhoto', 'rtPhoto', 'gasesPhoto', 'padronPhoto', 'permisoPhoto'].forEach(f => {
+          if (typeof v?.[f] === 'string' && v[f].trim()) protectedDocUrls.add(v[f].trim());
+        });
+      });
+    } catch (vehErr) {
+      console.warn("[ERR-PURGE-DOCS-01] Advertencia leyendo vehículos para proteger fotos:", vehErr);
+    }
+
+    // Proteger fotos de documentos presentes en los traslados a purgar
+    jobsList.forEach(j => {
+      if (j?.checklist?.docsPhotos && typeof j.checklist.docsPhotos === 'object') {
+        Object.values(j.checklist.docsPhotos).forEach(u => {
+          if (typeof u === 'string' && u.trim()) protectedDocUrls.add(u.trim());
+        });
+      }
+    });
+
+    // Identificar URLs candidatas a ser eliminadas de Storage
+    const candidateStorageUrls = new Set();
+    jobsList.forEach(j => {
+      if (j?.checklist?.photos && typeof j.checklist.photos === 'object') {
+        Object.values(j.checklist.photos).forEach(u => {
+          if (typeof u === 'string' && u.startsWith('http')) candidateStorageUrls.add(u.trim());
+        });
+      }
+      if (typeof j?.checklist?.signatureData === 'string' && j.checklist.signatureData.startsWith('http')) {
+        candidateStorageUrls.add(j.checklist.signatureData.trim());
+      }
+      if (typeof j?.checklist?.fuelReceipt === 'string' && j.checklist.fuelReceipt.startsWith('http')) {
+        candidateStorageUrls.add(j.checklist.fuelReceipt.trim());
+      }
+      if (typeof j?.checklist?.guiaDespachoPdf === 'string' && j.checklist.guiaDespachoPdf.startsWith('http')) {
+        candidateStorageUrls.add(j.checklist.guiaDespachoPdf.trim());
+      }
+      if (typeof j?.guideUrl === 'string' && j.guideUrl.startsWith('http')) {
+        candidateStorageUrls.add(j.guideUrl.trim());
+      }
+    });
+
+    const isProtectedDocUrl = (url) => {
+      if (!url || typeof url !== 'string') return true;
+      const trimmed = url.trim();
+      if (protectedDocUrls.has(trimmed)) return true;
+      const lower = trimmed.toLowerCase();
+      return (
+        lower.includes('doc_soap') ||
+        lower.includes('doc_permiso') ||
+        lower.includes('doc_rt') ||
+        lower.includes('doc_gases') ||
+        lower.includes('doc_padron') ||
+        lower.includes('doc_revision')
+      );
+    };
+
+    const urlsToDelete = Array.from(candidateStorageUrls).filter(url => {
+      const isStorage = url.includes('firebasestorage.googleapis.com') || url.includes('firebasestorage.app');
+      if (!isStorage) return false;
+      return !isProtectedDocUrl(url);
+    });
+
+    // Eliminar fotos de Storage en lotes seguros
+    let deletedPhotosCount = 0;
+    if (urlsToDelete.length > 0) {
+      showAlert(`⏳ Eliminando ${urlsToDelete.length} fotos de inspección de Storage...`);
+      const BATCH_SIZE = 10;
+      for (let i = 0; i < urlsToDelete.length; i += BATCH_SIZE) {
+        const batch = urlsToDelete.slice(i, i + BATCH_SIZE);
+        await Promise.allSettled(batch.map(async (url) => {
+          try {
+            const fileRef = ref(storage, url);
+            await deleteObject(fileRef);
+            deletedPhotosCount++;
+          } catch (err) {
+            if (err?.code !== 'storage/object-not-found') {
+              console.warn('[ERR-PURGE-STORAGE-01] Error al eliminar archivo de storage:', url, err);
+            }
+          }
+        }));
+      }
+    }
+
+    // Eliminar documentos de Firestore
+    showAlert(`⏳ Eliminando ${jobsList.length} traslados de la base de datos...`);
+    let deletedJobsCount = 0;
+    for (const job of jobsList) {
+      await deleteDoc(doc(db, 'transport_jobs', job.id));
+      deletedJobsCount++;
+    }
+
+    return { deletedJobsCount, deletedPhotosCount };
+  };
+
   const handleBackupAllToDrive = async () => {
-    const jobsToBackup = historyJobs.filter((j) => j.checklist);
-    if (jobsToBackup.length === 0) {
-      return showAlert('No hay actas con checklist en el historial visible para respaldar.');
+    const jobsToDelete = [...historyJobs];
+    const jobsToBackup = jobsToDelete.filter((j) => j.checklist);
+    if (jobsToDelete.length === 0) {
+      return showAlert('No hay traslados en el historial visible para respaldar y limpiar.');
     }
 
     const driveConfig = await loadDriveBackupConfig(db);
@@ -1456,25 +1614,50 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
 
     const folderLabel = driveConfig.rootFolderName || 'CHECKLIST LOGISTICA TS';
     showConfirm(
-      `¿Respaldar ${jobsToBackup.length} acta(s) PDF del historial visible en Google Drive?\n\nCarpeta destino: "${folderLabel} / MES / DÍA".\n\n• Los PDFs que ya existan en Drive se omitirán automáticamente.\n• NO se eliminará ningún dato ni foto de la base de datos.`,
+      `⚠️ Respaldar en Drive y Limpiar DB\n\n1. Primero se respaldarán ${jobsToBackup.length} acta(s) PDF en "${folderLabel} / MES / DÍA" (los PDFs que ya existan se omitirán automáticamente).\n2. Solo si el respaldo completa al 100% sin errores, se consolidarán las estadísticas y se eliminarán ${jobsToDelete.length} traslado(s) del historial y sus fotos de inspección de Storage y Firestore.\n3. Si algún archivo falla o se detiene el proceso, NO se borrará nada.\n4. Las fotos de documentos vehiculares (SOAP, RT, etc.) se conservan intactas.`,
       async () => {
         try {
-          const summary = await executeDriveBackupFlow(
-            driveConfig,
-            jobsToBackup,
-            'Respaldo manual en Google Drive'
-          );
-          if (summary.cancelled) {
-            showAlert(`⏹️ Respaldo detenido. Subidos: ${summary.uploaded}, ya existían: ${summary.skipped}, errores: ${summary.failed}.`);
-          } else if (summary.failed > 0) {
-            showAlert(`⚠️ [ERR-DRIVE-PARTIAL-01] Respaldo terminado con observaciones: ${summary.uploaded} subidos, ${summary.skipped} ya existían, ${summary.failed} con error.`);
-          } else {
-            showAlert(`✅ Respaldo en Google Drive completado: ${summary.uploaded} PDF(s) subidos y ${summary.skipped} ya existían.`);
+          let backupSummaryNote = '';
+          if (jobsToBackup.length > 0) {
+            const summary = await executeDriveBackupFlow(
+              driveConfig,
+              jobsToBackup,
+              'Respaldando todo en Drive antes de limpiar DB'
+            );
+
+            if (summary.cancelled || summary.failed > 0) {
+              const reason = summary.cancelled
+                ? 'Se detuvo el respaldo antes de terminar.'
+                : `${summary.failed} PDF(s) fallaron al subir a Google Drive.`;
+              const fallbackJobs = summary.cancelled ? jobsToBackup : summary.failedJobs;
+
+              showConfirm(
+                `🛑 [ERR-DRIVE-PURGE-GUARD-01] Limpieza detenida por seguridad: ${reason}\n\n• Subidos: ${summary.uploaded}\n• Ya existían: ${summary.skipped}\n• Errores: ${summary.failed}\n\nNo se eliminó ningún traslado ni foto.\n¿Deseas descargar un ZIP de respaldo con los archivos pendientes (${fallbackJobs.length})?`,
+                async () => {
+                  try {
+                    showAlert(`⏳ Generando ZIP de respaldo (${fallbackJobs.length} archivos)...`);
+                    await downloadJobsAsZip(fallbackJobs, 'Respaldo_Pendientes_LogisticAPP');
+                    showAlert('✅ ZIP de respaldo descargado. La base de datos se mantuvo intacta.');
+                  } catch (zipErr) {
+                    console.error('[ERR-DRIVE-ZIP-FALLBACK-01]', zipErr);
+                    showAlert('❌ [ERR-DRIVE-ZIP-FALLBACK-01] Error al generar ZIP de respaldo.');
+                  }
+                }
+              );
+              return;
+            }
+
+            setDriveBackupModal(null);
+            backupSummaryNote = ` Respaldo Drive: ${summary.uploaded} subidos, ${summary.skipped} ya existían.`;
+            showAlert(`✅ Respaldo 100% completado (${summary.uploaded} subidos, ${summary.skipped} ya existían). Consolidando estadísticas y limpiando DB...`);
           }
+
+          const { deletedJobsCount, deletedPhotosCount } = await consolidateAndDeleteJobs(jobsToDelete);
+          showAlert(`✅ Respaldo y Limpieza completados: ${deletedJobsCount} traslado(s) y ${deletedPhotosCount} foto(s) de inspección eliminadas.${backupSummaryNote} Las estadísticas mensuales y documentos vehiculares (SOAP, RT, etc.) se conservaron intactos.`);
         } catch (err) {
-          console.error('[ERR-DRIVE-MANUAL-01]', err);
+          console.error('[ERR-DRIVE-BACKUP-PURGE-01]', err);
           setDriveBackupModal(null);
-          showAlert(`❌ ${err?.message || '[ERR-DRIVE-MANUAL-01] Error ejecutando respaldo en Google Drive.'}`);
+          showAlert(`❌ ${err?.message || '[ERR-DRIVE-BACKUP-PURGE-01] Error durante el respaldo y limpieza de DB.'}`);
         }
       }
     );
@@ -1503,7 +1686,8 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
 
         if (snap.empty) return showAlert("No hay traslados de más de 30 días para eliminar.");
 
-        const jobsToExport = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(j => j.checklist);
+        const allMatchedJobs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        const jobsToExport = allMatchedJobs.filter(j => j.checklist);
         let backupSummaryNote = '';
 
         if (jobsToExport.length > 0) {
@@ -1547,167 +1731,8 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
           }
         }
 
-        // NUEVO: Agrupar traslados a eliminar por mes para resguardo independiente permanente en estadísticas
-        const { getDoc, setDoc } = await import('firebase/firestore');
-        const jobsByMonth = {};
-
-        snap.docs.forEach(documentSnap => {
-          const j = { id: documentSnap.id, ...documentSnap.data() };
-          if (j.status === 'completed' || j.status === 'failed') {
-            const key = getMonthKey(j.completedAt || j.createdAt);
-            if (key) {
-              if (!jobsByMonth[key]) jobsByMonth[key] = [];
-              jobsByMonth[key].push(j);
-            }
-          }
-        });
-
-        // Guardar estadísticas estáticas y resúmenes ligeros en monthly_stats (sin fotos ni checklists pesados)
-        for (const [monthKey, monthJobs] of Object.entries(jobsByMonth)) {
-          try {
-            const statRef = doc(db, 'monthly_stats', monthKey);
-            const statSnap = await getDoc(statRef);
-            let jobsSummary = statSnap.exists() ? (statSnap.data().jobsSummary || {}) : {};
-
-            monthJobs.forEach(j => {
-              const lw = extractLightweightJob(j, drivers);
-              if (lw && lw.id) {
-                jobsSummary[lw.id] = lw;
-              }
-            });
-
-            const calculatedStats = calculateStatsFromLightweightJobs(Object.values(jobsSummary));
-            await setDoc(statRef, {
-              monthKey,
-              updatedAt: Date.now(),
-              stats: calculatedStats,
-              jobsSummary
-            }, { merge: true });
-          } catch (errMonth) {
-            console.error(`[ERR-PURGE-STATS-${monthKey}] Error resguardando estadísticas del mes:`, errMonth);
-          }
-        }
-
-        // --- PROTECCIÓN MÁXIMA DE FOTOS DE DOCUMENTOS DE VEHÍCULOS ---
-        // 1. Recolectar URLs protegidas de vehículos en memoria y Firestore
-        const protectedDocUrls = new Set();
-        if (Array.isArray(vehicles)) {
-          vehicles.forEach(v => {
-            if (v?.docsPhotos && typeof v.docsPhotos === 'object') {
-              Object.values(v.docsPhotos).forEach(u => {
-                if (typeof u === 'string' && u.trim()) protectedDocUrls.add(u.trim());
-              });
-            }
-            ['soapPhoto', 'rtPhoto', 'gasesPhoto', 'padronPhoto', 'permisoPhoto'].forEach(f => {
-              if (typeof v?.[f] === 'string' && v[f].trim()) protectedDocUrls.add(v[f].trim());
-            });
-          });
-        }
-
-        try {
-          const vehiclesSnap = await getDocs(collection(db, 'vehicles'));
-          vehiclesSnap.docs.forEach(docSnap => {
-            const v = docSnap.data();
-            if (v?.docsPhotos && typeof v.docsPhotos === 'object') {
-              Object.values(v.docsPhotos).forEach(u => {
-                if (typeof u === 'string' && u.trim()) protectedDocUrls.add(u.trim());
-              });
-            }
-            ['soapPhoto', 'rtPhoto', 'gasesPhoto', 'padronPhoto', 'permisoPhoto'].forEach(f => {
-              if (typeof v?.[f] === 'string' && v[f].trim()) protectedDocUrls.add(v[f].trim());
-            });
-          });
-        } catch (vehErr) {
-          console.warn("[ERR-PURGE-DOCS-01] Advertencia leyendo vehículos para proteger fotos:", vehErr);
-        }
-
-        // 2. Proteger fotos de documentos presentes en los traslados a purgar
-        snap.docs.forEach(documentSnap => {
-          const j = documentSnap.data();
-          if (j?.checklist?.docsPhotos && typeof j.checklist.docsPhotos === 'object') {
-            Object.values(j.checklist.docsPhotos).forEach(u => {
-              if (typeof u === 'string' && u.trim()) protectedDocUrls.add(u.trim());
-            });
-          }
-        });
-
-        // 3. Identificar URLs candidatas a ser eliminadas de Storage
-        const candidateStorageUrls = new Set();
-        snap.docs.forEach(documentSnap => {
-          const j = documentSnap.data();
-          if (j?.checklist?.photos && typeof j.checklist.photos === 'object') {
-            Object.values(j.checklist.photos).forEach(u => {
-              if (typeof u === 'string' && u.startsWith('http')) candidateStorageUrls.add(u.trim());
-            });
-          }
-          if (typeof j?.checklist?.signatureData === 'string' && j.checklist.signatureData.startsWith('http')) {
-            candidateStorageUrls.add(j.checklist.signatureData.trim());
-          }
-          if (typeof j?.checklist?.fuelReceipt === 'string' && j.checklist.fuelReceipt.startsWith('http')) {
-            candidateStorageUrls.add(j.checklist.fuelReceipt.trim());
-          }
-          if (typeof j?.checklist?.guiaDespachoPdf === 'string' && j.checklist.guiaDespachoPdf.startsWith('http')) {
-            candidateStorageUrls.add(j.checklist.guiaDespachoPdf.trim());
-          }
-          if (typeof j?.guideUrl === 'string' && j.guideUrl.startsWith('http')) {
-            candidateStorageUrls.add(j.guideUrl.trim());
-          }
-        });
-
-        // 4. Filtrar candidatas: NUNCA borrar URLs protegidas ni nombres de documentos clave
-        const isProtectedDocUrl = (url) => {
-          if (!url || typeof url !== 'string') return true;
-          const trimmed = url.trim();
-          if (protectedDocUrls.has(trimmed)) return true;
-          const lower = trimmed.toLowerCase();
-          if (
-            lower.includes('doc_soap') ||
-            lower.includes('doc_permiso') ||
-            lower.includes('doc_rt') ||
-            lower.includes('doc_gases') ||
-            lower.includes('doc_padron') ||
-            lower.includes('doc_revision')
-          ) {
-            return true;
-          }
-          return false;
-        };
-
-        const urlsToDelete = Array.from(candidateStorageUrls).filter(url => {
-          const isStorage = url.includes('firebasestorage.googleapis.com') || url.includes('firebasestorage.app');
-          if (!isStorage) return false;
-          return !isProtectedDocUrl(url);
-        });
-
-        // 5. Eliminar fotos de Storage en lotes seguros
-        let deletedPhotosCount = 0;
-        if (urlsToDelete.length > 0) {
-          showAlert(`⏳ Eliminando ${urlsToDelete.length} fotos de inspección de Storage...`);
-          const BATCH_SIZE = 10;
-          for (let i = 0; i < urlsToDelete.length; i += BATCH_SIZE) {
-            const batch = urlsToDelete.slice(i, i + BATCH_SIZE);
-            await Promise.allSettled(batch.map(async (url) => {
-              try {
-                const fileRef = ref(storage, url);
-                await deleteObject(fileRef);
-                deletedPhotosCount++;
-              } catch (err) {
-                if (err?.code !== 'storage/object-not-found') {
-                  console.warn('[ERR-PURGE-STORAGE-01] Error al eliminar archivo de storage:', url, err);
-                }
-              }
-            }));
-          }
-        }
-
-        // 6. Eliminar documentos de Firestore
-        showAlert(`⏳ Eliminando ${snap.docs.length} traslados de la base de datos...`);
-        let count = 0;
-        for (const document of snap.docs) {
-          await deleteDoc(doc(db, 'transport_jobs', document.id));
-          count++;
-        }
-        showAlert(`✅ Limpieza Maestra: ${count} traslados (>30 días) y ${deletedPhotosCount} fotos de inspección eliminadas.${backupSummaryNote} Los traslados seguirán sumando como número en el ranking mensual hasta el día 1 del próximo mes.`);
+        const { deletedJobsCount, deletedPhotosCount } = await consolidateAndDeleteJobs(allMatchedJobs);
+        showAlert(`✅ Limpieza Maestra: ${deletedJobsCount} traslados (>30 días) y ${deletedPhotosCount} fotos de inspección eliminadas.${backupSummaryNote} Los traslados seguirán sumando como número en el ranking mensual hasta el día 1 del próximo mes.`);
       } catch (err) {
         console.error("[ERR-PURGE-DB-02] Error al limpiar la base de datos:", err);
         showAlert("[ERR-PURGE-DB-02] Error al limpiar la base de datos.");
@@ -1861,7 +1886,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
                     <HardDrive className="w-5 h-5" /> Fotos Huérfanas
                   </button>
 
-                  <button type="button" onClick={handleBackupAllToDrive} className="group bg-emerald-50 dark:bg-emerald-900/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50 px-4 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shrink-0 transition-colors" title="Respaldar PDFs en Google Drive (CHECKLIST LOGISTICA TS / MES / DÍA) sin borrar datos">
+                  <button type="button" onClick={handleBackupAllToDrive} className="group bg-emerald-50 dark:bg-emerald-900/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50 px-4 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shrink-0 transition-colors" title="Respaldar todos los PDFs del historial en Google Drive y luego limpiar la DB">
                     <FolderUp className="w-5 h-5" /> Respaldar Drive
                   </button>
 
