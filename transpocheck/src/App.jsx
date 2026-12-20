@@ -108,7 +108,7 @@ function LogisticApp() {
   const signTrackId = rawSign ? rawSign.replace(/[^a-zA-Z0-9_-]/g, '') : null;
   const rawRelay = searchParams.get('relay');
   const relayJobId = rawRelay ? rawRelay.replace(/[^a-zA-Z0-9_-]/g, '') : null;
-  const APP_VERSION = "v1.3.46"; // IMPORTANT: Update this version string when making changes.
+  const APP_VERSION = "v1.3.47"; // IMPORTANT: Update this version string when making changes.
   const platformConfig = getPlatformConfig();
 
   // VARIABLES MÁGICAS: Atrapan lo que Android nos comparte desde CamScanner o Adobe Scan
@@ -201,6 +201,26 @@ function LogisticApp() {
   const [localDismissed, setLocalDismissed] = useState(() => localStorage.getItem('dismissedBroadcast'));
   const [dialogConfig, setDialogConfig] = useState(null);
 
+  const closeDialog = () => setDialogConfig(null);
+
+  const showAlert = (message) => {
+    if (!message) {
+      setDialogConfig(null);
+      return;
+    }
+    setDialogConfig({ type: 'alert', message });
+
+    // Auto-cierre inteligente: Si el mensaje contiene "✅", se cierra en 1 segundo (1000ms)
+    if (typeof message === 'string' && message.includes('✅')) {
+      setTimeout(() => {
+        // Solo cerramos si el modal sigue siendo el mismo mensaje (evita cerrar otros modales por error)
+        setDialogConfig(prev => (prev && prev.message === message) ? null : prev);
+      }, 1000);
+    }
+  };
+
+  const showConfirm = (message, onConfirm) => setDialogConfig({ type: 'confirm', message, onConfirm });
+
   const [showRequestJob, setShowRequestJob] = useState(false); // <-- NUEVO ESTADO PARA SOLICITAR TRASLADO
   const [directoryList, setDirectoryList] = useState([]); // <-- NUEVO: Memoria del Directorio
   const [prtList, setPrtList] = useState([]); // <-- NUEVO: Memoria PRT
@@ -284,26 +304,6 @@ function LogisticApp() {
     if (saved !== null) return saved === 'true';
     return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
-
-  const closeDialog = () => setDialogConfig(null);
-
-  const showAlert = (message) => {
-    if (!message) {
-      setDialogConfig(null);
-      return;
-    }
-    setDialogConfig({ type: 'alert', message });
-
-    // Auto-cierre inteligente: Si el mensaje contiene "✅", se cierra en 1 segundo (1000ms)
-    if (typeof message === 'string' && message.includes('✅')) {
-      setTimeout(() => {
-        // Solo cerramos si el modal sigue siendo el mismo mensaje (evita cerrar otros modales por error)
-        setDialogConfig(prev => (prev && prev.message === message) ? null : prev);
-      }, 1000);
-    }
-  };
-
-  const showConfirm = (message, onConfirm) => setDialogConfig({ type: 'confirm', message, onConfirm });
 
   const [inboxDocs, setInboxDocs] = useState([]);
   useEffect(() => {
