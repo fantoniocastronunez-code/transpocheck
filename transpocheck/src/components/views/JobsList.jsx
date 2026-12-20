@@ -1599,12 +1599,6 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
   };
 
   const handleBackupAllToDrive = async () => {
-    const jobsToDelete = [...historyJobs];
-    const jobsToBackup = jobsToDelete.filter((j) => j.checklist);
-    if (jobsToDelete.length === 0) {
-      return showAlert('No hay traslados en el historial visible para respaldar y limpiar.');
-    }
-
     const driveConfig = await loadDriveBackupConfig(db);
     if (!driveConfig.webAppUrl || !isValidAppsScriptUrl(driveConfig.webAppUrl)) {
       return showAlert(
@@ -1612,9 +1606,25 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       );
     }
 
+    let jobsToDelete = [];
+    try {
+      showAlert('⏳ Buscando traslados de más de 30 días en la base de datos...');
+      const thirtyDaysAgo = Date.now() - (30 * 24 * 60 * 60 * 1000);
+      const q = query(collection(db, 'transport_jobs'), where('createdAt', '<', thirtyDaysAgo));
+      const snap = await getDocs(q);
+      if (snap.empty) {
+        return showAlert('No hay traslados de más de 30 días para respaldar y limpiar.');
+      }
+      jobsToDelete = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch (queryErr) {
+      console.error('[ERR-DRIVE-QUERY-30D-01]', queryErr);
+      return showAlert('❌ [ERR-DRIVE-QUERY-30D-01] Error buscando traslados de más de 30 días en Firestore.');
+    }
+
+    const jobsToBackup = jobsToDelete.filter((j) => j.checklist);
     const folderLabel = driveConfig.rootFolderName || 'CHECKLIST LOGISTICA TS';
     showConfirm(
-      `⚠️ Respaldar en Drive y Limpiar DB\n\n1. Primero se respaldarán ${jobsToBackup.length} acta(s) PDF en "${folderLabel} / MES / DÍA" (los PDFs que ya existan se omitirán automáticamente).\n2. Solo si el respaldo completa al 100% sin errores, se consolidarán las estadísticas y se eliminarán ${jobsToDelete.length} traslado(s) del historial y sus fotos de inspección de Storage y Firestore.\n3. Si algún archivo falla o se detiene el proceso, NO se borrará nada.\n4. Las fotos de documentos vehiculares (SOAP, RT, etc.) se conservan intactas.`,
+      `⚠️ Respaldar en Drive y Limpiar DB (>30 días)\n\n1. Primero se respaldarán ${jobsToBackup.length} acta(s) PDF de más de 30 días en "${folderLabel} / MES / DÍA" (los PDFs que ya existan se omitirán automáticamente).\n2. Solo si el respaldo completa al 100% sin errores, se consolidarán las estadísticas y se eliminarán ${jobsToDelete.length} traslado(s) (>30 días) y sus fotos de inspección de Storage y Firestore.\n3. Si algún archivo falla o se detiene el proceso, NO se borrará nada.\n4. Los traslados de los últimos 30 días y las fotos de documentos vehiculares (SOAP, RT, etc.) se conservan intactos.`,
       async () => {
         try {
           let backupSummaryNote = '';
@@ -1622,7 +1632,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
             const summary = await executeDriveBackupFlow(
               driveConfig,
               jobsToBackup,
-              'Respaldando todo en Drive antes de limpiar DB'
+              'Respaldando PDFs (>30 días) en Drive'
             );
 
             if (summary.cancelled || summary.failed > 0) {
@@ -1653,7 +1663,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
           }
 
           const { deletedJobsCount, deletedPhotosCount } = await consolidateAndDeleteJobs(jobsToDelete);
-          showAlert(`✅ Respaldo y Limpieza completados: ${deletedJobsCount} traslado(s) y ${deletedPhotosCount} foto(s) de inspección eliminadas.${backupSummaryNote} Las estadísticas mensuales y documentos vehiculares (SOAP, RT, etc.) se conservaron intactos.`);
+          showAlert(`✅ Respaldo y Limpieza completados: ${deletedJobsCount} traslado(s) (>30 días) y ${deletedPhotosCount} foto(s) de inspección eliminadas.${backupSummaryNote} Los traslados de los últimos 30 días, estadísticas mensuales y documentos vehiculares (SOAP, RT, etc.) se conservaron intactos.`);
         } catch (err) {
           console.error('[ERR-DRIVE-BACKUP-PURGE-01]', err);
           setDriveBackupModal(null);
@@ -1886,7 +1896,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
                     <HardDrive className="w-5 h-5" /> Fotos Huérfanas
                   </button>
 
-                  <button type="button" onClick={handleBackupAllToDrive} className="group bg-emerald-50 dark:bg-emerald-900/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50 px-4 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shrink-0 transition-colors" title="Respaldar todos los PDFs del historial en Google Drive y luego limpiar la DB">
+                  <button type="button" onClick={handleBackupAllToDrive} className="group bg-emerald-50 dark:bg-emerald-900/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50 px-4 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shrink-0 transition-colors" title="Respaldar PDFs (>30 días) en Google Drive y luego limpiar la DB">
                     <FolderUp className="w-5 h-5" /> Respaldar Drive
                   </button>
 
