@@ -10,6 +10,7 @@ import ConfigTolls from './Config/ConfigTolls';
 import ConfigEquipment from './Config/ConfigEquipment';
 import ConfigRT from './Config/ConfigRT';
 import FirebaseStorageMetrics from './Config/FirebaseStorageMetrics';
+import GoogleDriveBackupConfig from './Config/GoogleDriveBackupConfig';
 
 function StorageWidget() {
   const [usage, setUsage] = useState(0);
@@ -209,6 +210,12 @@ export default function ConfigView({ currentUserEmail, allClientsList, customCli
 
       {configSubTab === 'storage' && (
         <div className="space-y-6 animate-in fade-in duration-200">
+          <GoogleDriveBackupConfig
+            db={db}
+            currentUserEmail={currentUserEmail}
+            showAlert={showAlert}
+            showConfirm={showConfirm}
+          />
           <FirebaseStorageMetrics 
             db={db} 
             storage={storage} 

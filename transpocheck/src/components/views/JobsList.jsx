@@ -6,7 +6,7 @@ import { storage } from '../../firebase';
 import {
   Edit2, MoreVertical, Navigation, Share2, Users, CheckCircle,
   Copy, X, XCircle, MapPin, Clock, FileDown, Search, ChevronUp, ChevronDown,
-  Trash2, Car, Repeat, PenTool, Truck, Plus, FileText, AlertCircle, DollarSign, Map as MapIcon, RefreshCw, Save, HardDrive
+  Trash2, Car, Repeat, PenTool, Truck, Plus, FileText, AlertCircle, DollarSign, Map as MapIcon, RefreshCw, Save, HardDrive, FolderUp
 } from 'lucide-react';
 import LicensePlateBadge from '../ui/LicensePlateBadge';
 import VinPlateBadge from '../ui/VinPlateBadge';
@@ -24,16 +24,25 @@ import HistoryModal from './JobsList/HistoryModal';
 import JobExpenseModal from './JobsList/JobExpenseModal';
 import ArrivalModal from './JobsList/ArrivalModal';
 import PickupModal from './JobsList/PickupModal';
+import DriveBackupProgressModal from '../ui/DriveBackupProgressModal';
 import { formatDateDisplay, analyzeJobStatus, generateStandardFileName, generateWhatsAppText, getRouteStr, resizeAndWatermarkImage, isTrailerVehicle, getRtFinalDestination, safeStorageSetJson, copyTextToClipboard, getAssignableDrivers, getLocalDateString } from '../../utils/helpers';
 import { authFetch } from '../../utils/apiClient';
 import { getPlatformConfig } from '../../utils/platformConfig';
 import { purgeOrphanStoragePhotos, formatBytes } from '../../utils/storageMetrics';
 import { saveJobToMonthlyStatsBeforeDelete, getMonthKey, extractLightweightJob, calculateStatsFromLightweightJobs } from '../../utils/statsSync';
+import {
+  loadDriveBackupConfig,
+  saveDriveBackupStatus,
+  backupJobsToDrive,
+  isValidAppsScriptUrl
+} from '../../utils/googleDriveBackup';
 
 export default function JobsList({ jobs, drivers, role, isEasyMode = false, onStartChecklist, onEditJob, onNewJob, db, currentUserEmail, showAlert, showConfirm, allClientsList, onLoadMore, vehicles, syncQueue = [] }) {
   const [menuOpenId, setMenuOpenId] = useState(null);
   const attemptedReschedules = useRef(new Set());
   const [auditMode, setAuditMode] = useState(false); // <-- NUEVO: Estado del switch de auditoría
+  const [driveBackupModal, setDriveBackupModal] = useState(null);
+  const driveBackupCancelRef = useRef(false);
   const [jobToFail, setJobToFail] = useState(null);
   const [prtPromptJob, setPrtPromptJob] = useState(null);
   const [prtApprovePromptJob, setPrtApprovePromptJob] = useState(null);
@@ -1346,8 +1355,145 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
   };
   const renderHistoryJobCard = (j) => <HistoryJobCard key={j.id} j={j} {...historyJobCardProps} />;
 
+  const downloadJobsAsZip = async (jobsList, zipNamePrefix) => {
+    const JSZip = await new Promise((resolve, reject) => {
+      if (window.JSZip) return resolve(window.JSZip);
+      const script = document.createElement('script');
+      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+      script.onload = () => resolve(window.JSZip);
+      script.onerror = () => reject(new Error('[ERR-ZIP-LOAD-01] No se pudo cargar la librería JSZip.'));
+      document.body.appendChild(script);
+    });
+
+    const zip = new JSZip();
+    for (const job of jobsList) {
+      const docPDF = await buildPDFDoc(job);
+      const cleanPlate = getJobIdentifier(job);
+      const fileName = generateStandardFileName(job, getDStr(job), cleanPlate);
+      zip.file(fileName, docPDF.output('blob'));
+    }
+
+    const content = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(content);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${zipNamePrefix}_${getLocalDateString()}.zip`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+
+  const executeDriveBackupFlow = async (driveConfig, jobsList, modalTitle = 'Respaldando PDFs en Google Drive') => {
+    driveBackupCancelRef.current = false;
+    setDriveBackupModal({
+      open: true,
+      title: modalTitle,
+      subtitle: `Destino: ${driveConfig.rootFolderName || 'CHECKLIST LOGISTICA TS'} / MES / DÍA`,
+      current: 0,
+      total: jobsList.length,
+      fileName: '',
+      targetPath: driveConfig.rootFolderName || 'CHECKLIST LOGISTICA TS',
+      phase: 'generating',
+      uploaded: 0,
+      skipped: 0,
+      failed: 0,
+      finished: false,
+      cancelled: false,
+      errors: []
+    });
+
+    const summary = await backupJobsToDrive(driveConfig, jobsList, {
+      buildPDFDoc,
+      getJobIdentifier,
+      getDStr,
+      generateStandardFileName,
+      shouldCancel: () => driveBackupCancelRef.current,
+      onProgress: (progress) => {
+        setDriveBackupModal((prev) => (prev ? { ...prev, ...progress } : prev));
+      }
+    });
+
+    await saveDriveBackupStatus(
+      db,
+      {
+        total: summary.total,
+        uploaded: summary.uploaded,
+        skipped: summary.skipped,
+        failed: summary.failed,
+        cancelled: summary.cancelled
+      },
+      currentUserEmail
+    );
+
+    setDriveBackupModal((prev) =>
+      prev
+        ? {
+            ...prev,
+            finished: true,
+            cancelled: summary.cancelled,
+            uploaded: summary.uploaded,
+            skipped: summary.skipped,
+            failed: summary.failed,
+            errors: summary.errors
+          }
+        : prev
+    );
+
+    return summary;
+  };
+
+  const handleBackupAllToDrive = async () => {
+    const jobsToBackup = historyJobs.filter((j) => j.checklist);
+    if (jobsToBackup.length === 0) {
+      return showAlert('No hay actas con checklist en el historial visible para respaldar.');
+    }
+
+    const driveConfig = await loadDriveBackupConfig(db);
+    if (!driveConfig.webAppUrl || !isValidAppsScriptUrl(driveConfig.webAppUrl)) {
+      return showAlert(
+        '⚠️ [ERR-DRIVE-NOT-CFG-01] Google Drive aún no está configurado.\nVe a Configuración → Almacenamiento Nube → Respaldo Automático Google Drive para pegar la URL de tu Google Apps Script.'
+      );
+    }
+
+    const folderLabel = driveConfig.rootFolderName || 'CHECKLIST LOGISTICA TS';
+    showConfirm(
+      `¿Respaldar ${jobsToBackup.length} acta(s) PDF del historial visible en Google Drive?\n\nCarpeta destino: "${folderLabel} / MES / DÍA".\n\n• Los PDFs que ya existan en Drive se omitirán automáticamente.\n• NO se eliminará ningún dato ni foto de la base de datos.`,
+      async () => {
+        try {
+          const summary = await executeDriveBackupFlow(
+            driveConfig,
+            jobsToBackup,
+            'Respaldo manual en Google Drive'
+          );
+          if (summary.cancelled) {
+            showAlert(`⏹️ Respaldo detenido. Subidos: ${summary.uploaded}, ya existían: ${summary.skipped}, errores: ${summary.failed}.`);
+          } else if (summary.failed > 0) {
+            showAlert(`⚠️ [ERR-DRIVE-PARTIAL-01] Respaldo terminado con observaciones: ${summary.uploaded} subidos, ${summary.skipped} ya existían, ${summary.failed} con error.`);
+          } else {
+            showAlert(`✅ Respaldo en Google Drive completado: ${summary.uploaded} PDF(s) subidos y ${summary.skipped} ya existían.`);
+          }
+        } catch (err) {
+          console.error('[ERR-DRIVE-MANUAL-01]', err);
+          setDriveBackupModal(null);
+          showAlert(`❌ ${err?.message || '[ERR-DRIVE-MANUAL-01] Error ejecutando respaldo en Google Drive.'}`);
+        }
+      }
+    );
+  };
+
   const handlePurgeOldJobs = async () => {
-    showConfirm("⚠️ ¿Estás seguro de limpiar la base de datos? Se empaquetará un respaldo ZIP de las actas de más de 30 días, se consolidarán las estadísticas y se eliminarán los traslados y fotos de inspección de Storage y Firestore. Los traslados eliminados seguirán contando como número en el ranking del mes (se reinicia el día 1 de cada mes). Las fotos de documentos de vehículos (SOAP, RT, etc.) se conservarán intactas.", async () => {
+    const driveConfig = await loadDriveBackupConfig(db);
+    const useDriveBackup = Boolean(
+      driveConfig.enabled &&
+      driveConfig.backupOnCleanDb !== false &&
+      isValidAppsScriptUrl(driveConfig.webAppUrl)
+    );
+    const folderLabel = driveConfig.rootFolderName || 'CHECKLIST LOGISTICA TS';
+
+    const confirmMessage = useDriveBackup
+      ? `⚠️ ¿Estás seguro de limpiar la base de datos?\n\n1. Se respaldarán automáticamente los PDFs (>30 días) en tu Google Drive (${folderLabel} / MES / DÍA).\n2. Si algún archivo falla al subir, la limpieza se detendrá sin borrar nada.\n3. Se consolidarán las estadísticas y se eliminarán los traslados y fotos de inspección de Storage y Firestore (los documentos vehiculares como SOAP, RT, etc. se conservan intactos).`
+      : "⚠️ ¿Estás seguro de limpiar la base de datos? Se empaquetará un respaldo ZIP de las actas de más de 30 días, se consolidarán las estadísticas y se eliminarán los traslados y fotos de inspección de Storage y Firestore. Los traslados eliminados seguirán contando como número en el ranking del mes (se reinicia el día 1 de cada mes). Las fotos de documentos de vehículos (SOAP, RT, etc.) se conservarán intactas.\n\nTip: Puedes activar el respaldo automático a Google Drive en Configuración → Almacenamiento Nube.";
+
+    showConfirm(confirmMessage, async () => {
       try {
         showAlert("⏳ Buscando traslados de más de 30 días en la base de datos...");
         const thirtyDaysAgo = Date.now() - (30 * 24 * 60 * 60 * 1000);
@@ -1358,34 +1504,47 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
         if (snap.empty) return showAlert("No hay traslados de más de 30 días para eliminar.");
 
         const jobsToExport = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(j => j.checklist);
+        let backupSummaryNote = '';
 
         if (jobsToExport.length > 0) {
-          showAlert(`⏳ Procesando ${jobsToExport.length} actas antiguas en un archivo ZIP. Por favor no cierres la aplicación...`);
+          if (useDriveBackup) {
+            const summary = await executeDriveBackupFlow(
+              driveConfig,
+              jobsToExport,
+              'Respaldo automático en Google Drive'
+            );
 
-          const JSZip = await new Promise((resolve) => {
-            if (window.JSZip) return resolve(window.JSZip);
-            const script = document.createElement('script');
-            script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
-            script.onload = () => resolve(window.JSZip);
-            document.body.appendChild(script);
-          });
+            if (summary.cancelled || summary.failed > 0) {
+              const reason = summary.cancelled
+                ? 'Se detuvo el respaldo antes de terminar.'
+                : `${summary.failed} PDF(s) fallaron al subir a Google Drive.`;
+              const fallbackJobs = summary.cancelled ? jobsToExport : summary.failedJobs;
 
-          const zip = new JSZip();
-          for (const job of jobsToExport) {
-            const docPDF = await buildPDFDoc(job);
-            const cleanPlate = getJobIdentifier(job);
-            const fileName = generateStandardFileName(job, getDStr(job), cleanPlate);
-            zip.file(fileName, docPDF.output('blob'));
+              showConfirm(
+                `🛑 [ERR-PURGE-DRIVE-GUARD-01] Limpieza detenida por seguridad: ${reason}\n\n• Subidos: ${summary.uploaded}\n• Ya existían: ${summary.skipped}\n• Errores: ${summary.failed}\n\nNo se eliminó ningún traslado ni foto.\n¿Deseas descargar un ZIP de respaldo con los archivos pendientes (${fallbackJobs.length})?`,
+                async () => {
+                  try {
+                    showAlert(`⏳ Generando ZIP de respaldo (${fallbackJobs.length} archivos)...`);
+                    await downloadJobsAsZip(fallbackJobs, 'Respaldo_Pendientes_LogisticAPP');
+                    showAlert('✅ ZIP de respaldo descargado. La base de datos se mantuvo intacta.');
+                  } catch (zipErr) {
+                    console.error('[ERR-PURGE-ZIP-FALLBACK-01]', zipErr);
+                    showAlert('❌ [ERR-PURGE-ZIP-FALLBACK-01] Error al generar ZIP de respaldo.');
+                  }
+                }
+              );
+              return;
+            }
+
+            setDriveBackupModal(null);
+            backupSummaryNote = ` Respaldo Drive: ${summary.uploaded} subidos, ${summary.skipped} ya existían.`;
+            showAlert(`✅ Respaldo en Google Drive completado (${summary.uploaded} subidos, ${summary.skipped} ya existían). Consolidando estadísticas y fotos...`);
+          } else {
+            showAlert(`⏳ Procesando ${jobsToExport.length} actas antiguas en un archivo ZIP. Por favor no cierres la aplicación...`);
+            await downloadJobsAsZip(jobsToExport, 'Respaldo_Limpieza_LogisticAPP');
+            backupSummaryNote = ' Respaldo ZIP descargado.';
+            showAlert("✅ Respaldo ZIP descargado. Consolidando estadísticas y fotos...");
           }
-
-          const content = await zip.generateAsync({ type: 'blob' });
-          const url = URL.createObjectURL(content);
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = `Respaldo_Limpieza_LogisticAPP_${new Date().toISOString().split('T')[0]}.zip`;
-          link.click();
-
-          showAlert("✅ Respaldo ZIP descargado. Consolidando estadísticas y fotos...");
         }
 
         // NUEVO: Agrupar traslados a eliminar por mes para resguardo independiente permanente en estadísticas
@@ -1548,7 +1707,7 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
           await deleteDoc(doc(db, 'transport_jobs', document.id));
           count++;
         }
-        showAlert(`✅ Limpieza Maestra: ${count} traslados (>30 días) y ${deletedPhotosCount} fotos de inspección eliminadas. Los traslados seguirán sumando como número en el ranking mensual hasta el día 1 del próximo mes.`);
+        showAlert(`✅ Limpieza Maestra: ${count} traslados (>30 días) y ${deletedPhotosCount} fotos de inspección eliminadas.${backupSummaryNote} Los traslados seguirán sumando como número en el ranking mensual hasta el día 1 del próximo mes.`);
       } catch (err) {
         console.error("[ERR-PURGE-DB-02] Error al limpiar la base de datos:", err);
         showAlert("[ERR-PURGE-DB-02] Error al limpiar la base de datos.");
@@ -1576,29 +1735,12 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
   const handleDownloadAllZIP = async () => {
     showAlert("⏳ Comprimiendo... Por favor espera.");
     try {
-      const JSZip = await new Promise((resolve) => {
-        if (window.JSZip) return resolve(window.JSZip);
-        const script = document.createElement('script');
-        script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
-        script.onload = () => resolve(window.JSZip);
-        document.body.appendChild(script);
-      });
-
-      const zip = new JSZip();
-      for (const job of historyJobs.filter(j => j.checklist)) {
-        const docPDF = await buildPDFDoc(job);
-        const cleanPlate = getJobIdentifier(job);
-        const fileName = generateStandardFileName(job, getDStr(job), cleanPlate);
-        zip.file(fileName, docPDF.output('blob'));
-      }
-      const content = await zip.generateAsync({ type: 'blob' });
-      const url = URL.createObjectURL(content);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `Actas_LogisticAPP_${new Date().toISOString().split('T')[0]}.zip`;
-      link.click();
+      await downloadJobsAsZip(historyJobs.filter(j => j.checklist), 'Actas_LogisticAPP');
       showAlert("✅ ¡Archivo ZIP generado y descargado con éxito!");
-    } catch { showAlert("Error al generar ZIP."); }
+    } catch (err) {
+      console.error('[ERR-ZIP-EXPORT-01]', err);
+      showAlert(`❌ ${err?.message || '[ERR-ZIP-EXPORT-01] Error al generar ZIP.'}`);
+    }
   };
 
   // NUEVO: Función para Buscar y Reemplazar Masivamente
@@ -1717,6 +1859,10 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
 
                   <button type="button" onClick={handlePurgeOrphanPhotos} className="group bg-sky-50 dark:bg-sky-900/30 hover:bg-sky-100 dark:bg-sky-900/40 text-sky-600 dark:text-sky-400 border border-sky-200 dark:border-sky-800/50 px-4 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shrink-0 transition-colors" title="Escanear y eliminar fotos en Storage de traslados eliminados">
                     <HardDrive className="w-5 h-5" /> Fotos Huérfanas
+                  </button>
+
+                  <button type="button" onClick={handleBackupAllToDrive} className="group bg-emerald-50 dark:bg-emerald-900/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50 px-4 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shrink-0 transition-colors" title="Respaldar PDFs en Google Drive (CHECKLIST LOGISTICA TS / MES / DÍA) sin borrar datos">
+                    <FolderUp className="w-5 h-5" /> Respaldar Drive
                   </button>
 
                   <button type="button" onClick={handleDownloadAllZIP} className="group bg-blue-600 hover:bg-blue-700 text-white px-4 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shrink-0 transition-colors">
@@ -3201,6 +3347,12 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
           </div>
         </div>
       )}
+
+      <DriveBackupProgressModal
+        state={driveBackupModal}
+        onCancel={() => { driveBackupCancelRef.current = true; }}
+        onClose={() => setDriveBackupModal(null)}
+      />
 
     </div>
   );

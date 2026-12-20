@@ -13,8 +13,9 @@ rules_version = '2';
 //
 // Collections:
 //   - system_config/{docId}: App config docs ('broadcast', 'force_refresh', 'quotes_correlative',
-//       'quote_company', 'equipment', 'storage_metrics'). 'broadcast' & 'force_refresh' readable by all;
-//       all other docs readable by Staff; writable by Admin (plus staff correlative increment on 'quotes_correlative').
+//       'quote_company', 'equipment', 'storage_metrics', 'drive_backup'). 'drive_backup' is Admin-only
+//       read/write; 'broadcast' & 'force_refresh' readable by all; all other docs readable by Staff;
+//       writable by Admin (plus staff correlative increment on 'quotes_correlative').
 //   - clients/{document=**}: Client companies, contact emails, PINs, logos, pricing.
 //       Read by Staff or Client Portal scoped strictly to token.clientName; write by Admin only.
 //   - transport_jobs/{jobId}: Vehicle transport/PRT jobs and checklists.
@@ -214,9 +215,10 @@ service cloud.firestore {
     // 3. COLLECTION RULES
     // -----------------------------------------------------------------------
 
-    // A) SYSTEM CONFIGURATION (Global Broadcast, Force Refresh, Quote Correlative, Equipment, Storage Metrics)
+    // A) SYSTEM CONFIGURATION (Global Broadcast, Force Refresh, Quote Correlative, Equipment, Storage Metrics, Drive Backup)
     match /system_config/{docId} {
-      allow read: if isStaff() || docId in ['broadcast', 'force_refresh'];
+      allow read: if isAdmin() ||
+                  (docId != 'drive_backup' && (isStaff() || docId in ['broadcast', 'force_refresh']));
       allow create: if isAdmin() ||
                     (docId == 'quotes_correlative' &&
                      isStaff() &&
