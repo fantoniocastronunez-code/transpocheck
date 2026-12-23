@@ -1,6 +1,15 @@
 import React, { useState } from 'react';
-import { CloudUpload, Receipt, MessageSquare, Phone, Camera, User } from 'lucide-react';
+import { CloudUpload, Receipt, MessageSquare, Phone, Camera, User, ChevronDown, ChevronUp } from 'lucide-react';
 import { copyTextToClipboard, getPrtRejectionTimestamp, getLatestPrtRejectionForVehicle, getPrtDeadlineInfo, getPrtDeadlineBadgeClass, isPrtJobRejected } from '../../../utils/helpers';
+
+const getDriverInitials = (nameOrEmail) => {
+  const raw = String(nameOrEmail || '').trim();
+  if (!raw) return '??';
+  const clean = raw.includes('@') ? raw.split('@')[0].replace(/[._-]+/g, ' ') : raw;
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return clean.slice(0, 2).toUpperCase();
+};
 
 const renderVehicle = (vType, wheelClass, wheelFill, isChassisCab) => {
   const type = (vType || '').toLowerCase();
@@ -653,9 +662,9 @@ export default function JobCard({ j, ...props }) {
   return (
     <div
       key={j.id}
-      className={`bg-white dark:bg-slate-900 rounded-lg border p-3.5 sm:p-4 flex flex-col shadow-xs relative ${!isUploading ? 'hover:border-slate-300 dark:hover:border-slate-700' : 'select-none'} transition-colors cursor-default group ${isUploading
+      className={`bg-white dark:bg-slate-900 rounded-lg border p-3.5 flex flex-col shadow-xs relative ${!isUploading ? 'hover:border-slate-300 dark:hover:border-slate-700' : 'select-none'} transition-colors cursor-default group ${isUploading
         ? 'border-emerald-600'
-        : (j.isUrgent ? 'border-red-500/80 dark:border-red-600/70' : 'border-slate-200 dark:border-slate-800')
+        : (j.isUrgent ? 'border-red-300 dark:border-red-800/80 ring-1 ring-red-500/15' : 'border-slate-200 dark:border-slate-800')
         } ${menuOpenId === j.id ? 'z-50' : 'z-10'}`}
     >
 
@@ -689,134 +698,49 @@ export default function JobCard({ j, ...props }) {
         </div>
       )}
 
-      {/* Indicador lateral de estado (sólido, sin degradados ni brillos) */}
+      {/* Indicador lateral de estado */}
       <div className="absolute inset-0 rounded-lg overflow-hidden pointer-events-none">
-        <div className={`absolute top-0 left-0 bottom-0 w-1 ${isRequested ? 'bg-slate-500' : (isPending ? 'bg-amber-500' : 'bg-blue-600')}`}></div>
+        <div className={`absolute top-0 left-0 bottom-0 w-1 ${j.isUrgent ? 'bg-red-500' : (isRequested ? 'bg-slate-400' : (isPending ? 'bg-amber-500' : 'bg-blue-600'))}`}></div>
       </div>
 
-      <div className="flex justify-between items-start mb-3 border-b border-slate-200 dark:border-slate-800 pb-3 pl-1.5 relative z-20">
-        <div className="flex flex-col gap-2 w-full">
-          <div className="flex justify-between items-start w-full gap-2">
-            <div className="shrink-0 relative z-10 flex flex-col items-start gap-1">
-              {j.isUrgent && (
-                <span className="bg-red-600 text-white px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1">
-                  <AlertCircle className="w-3 h-3" /> URGENTE
-                </span>
-              )}
-              {j.tripType === 'simple' && (
-                <span className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider">SERVICIO</span>
-              )}
-              {ident !== 'S/N' && (
-                <div className="transform scale-[0.82] origin-top-left mb-0.5">
-                  {j.plate && j.plate !== 'S/N' ? (
-                    <>
-                      <LicensePlateBadge text={j.plate} />
-                      {j.vin && j.vin !== j.plate && (
-                        <div className="mr-1 mt-1"><VinPlateBadge vin={j.vin} compact /></div>
-                      )}
-                    </>
-                  ) : (
-                    <VinPlateBadge vin={j.vin || ident} />
-                  )}
-                </div>
-              )}
-              {(j.checklist?.transitNotes || j.draft?.formData?.transitNotes) && (
-                <span className="bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800/60 px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1">
-                  <AlertCircle className="w-3 h-3" /> NOTA EN RUTA
-                </span>
-              )}
-              {j.expenses && j.expenses.length > 0 && (
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); setExpenseModalJob && setExpenseModalJob(j); }}
-                  className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60 px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wider flex items-center gap-1 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
-                  title="Ver / registrar gastos"
-                >
-                  <Receipt className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                  {j.expenses.length} Gasto{j.expenses.length > 1 ? 's' : ''} (${j.expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0).toLocaleString('es-CL')})
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1 relative shrink-0 z-50">
-              {isAdminView && <button onClick={() => onEditJob(j)} className="p-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md transition-colors border border-slate-200 dark:border-slate-700"><Edit2 className="w-4 h-4" /></button>}
-              <button onClick={() => setMenuOpenId(menuOpenId === j.id ? null : j.id)} className="p-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md transition-colors border border-slate-200 dark:border-slate-700"><MoreVertical className="w-4 h-4" /></button>
-              {menuOpenId === j.id && (
-                <div className="absolute right-0 top-9 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg rounded-lg w-56 z-[999] overflow-hidden text-xs text-slate-700 dark:text-slate-200 divide-y divide-slate-100 dark:divide-slate-800">
-                  <button onClick={async () => {
-                    const url = `${window.location.origin}/?client=${encodeURIComponent(j.client || 'Sin Cliente')}`;
-                    const textToShare = `📍 Sigue en tiempo real todos los traslados de ${j.client || 'tu empresa'} aquí:\n${url}`;
-                    const copied = await copyTextToClipboard(textToShare);
-                    if (copied) {
-                      showAlert("✅ Portal de Cliente copiado. ¡Pégalo en WhatsApp!");
-                    } else {
-                      showAlert("❌ [ERR-CLIP-02] Tu navegador bloqueó el copiado automático.");
-                    }
-                    setMenuOpenId(null);
-                  }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-blue-600 dark:text-blue-400"><Navigation className="w-4 h-4" /> Portal Cliente</button>
-
-                  {isAccepted && (
-                    <button onClick={() => {
-                      const url = `${window.location.origin}/?client=${encodeURIComponent(j.client || 'Sin Cliente')}`;
-                      const textToShare = `📍 Hola! El vehículo ${ident} va en camino a ${j.destination || 'su destino'}. Puedes seguir el traslado en tiempo real aquí:\n${url}`;
-                      window.open(`https://wa.me/?text=${encodeURIComponent(textToShare)}`, '_blank');
-                      setMenuOpenId(null);
-                    }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-emerald-600 dark:text-emerald-400"><Share2 className="w-4 h-4" /> Notificar Receptor</button>
-                  )}
-
-                  {cpyWapp && (
-                    <button onClick={() => { cpyWapp(j); setMenuOpenId(null); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300">
-                      <Copy className="w-4 h-4" /> Copiar Resumen WhatsApp
-                    </button>
-                  )}
-
-                  {(isAccepted || isAdminView) && (
-                    <button onClick={() => { setExpenseModalJob && setExpenseModalJob(j); setMenuOpenId(null); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-emerald-600 dark:text-emerald-400">
-                      <Receipt className="w-4 h-4" /> Ingreso de Gastos
-                    </button>
-                  )}
-
-                  {isAccepted && j.phase && j.phase !== 'claimed' && (isAdminView || j.acceptedByEmail === currentUserEmail) && (
-                    <button onClick={() => handleUndoPhase(j)} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-amber-600 dark:text-amber-400">
-                      <RefreshCw className="w-4 h-4" /> Deshacer último paso
-                    </button>
-                  )}
-
-                  {isAccepted && (isAdminView || j.acceptedByEmail === currentUserEmail) && (
-                    <button onClick={() => { setRelayPromptJob(j); setMenuOpenId(null); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"><Users className="w-4 h-4" /> Traspaso a Compañero</button>
-                  )}
-
-                  {isAdminView && (
-                    <button onClick={() => { setForceCloseJob(j); setMenuOpenId(null); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-emerald-600 dark:text-emerald-400">
-                      <CheckCircle className="w-4 h-4" /> Forzar Cierre
-                    </button>
-                  )}
-
-                  {isAdminView && j.fleetGroup && (
-                    <button onClick={() => {
-                      showConfirm("¿Quitar este vehículo del grupo de flota?", async () => {
-                        try { await updateDoc(doc(db, 'transport_jobs', j.id), { fleetGroup: deleteField() }); setMenuOpenId(null); showAlert("Vehículo removido de la flota."); } catch { showAlert("Error al desagrupar."); }
-                      });
-                    }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300">
-                      <Truck className="w-4 h-4" /> Quitar de Flota
-                    </button>
-                  )}
-
-                  {isAccepted && (!j.phase || j.phase === 'claimed' || j.phase === 'arrived_pickup') && (isAdminView || j.acceptedByEmail === currentUserEmail) && (
-                    <button onClick={() => { showConfirm("¿Deseas cancelar la aceptación?", async () => { try { await updateDoc(doc(db, 'transport_jobs', j.id), { status: 'pending', acceptedByEmail: deleteField(), phase: deleteField(), liveLocation: deleteField(), arrivedPickupAt: deleteField(), waitTimeMinutes: deleteField() }); setMenuOpenId(null); showAlert("✅ Traslado liberado."); } catch { showAlert("Error al liberar."); } }); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 text-amber-600 dark:text-amber-400 hover:bg-slate-50 dark:hover:bg-slate-800">
-                      <X className="w-4 h-4" /> Cancelar Aceptación (Soltar)
-                    </button>
-                  )}
-
-                  {(isAdminView || j.acceptedByEmail === currentUserEmail) && (
-                    <button onClick={() => { setJobToFail(j); setMenuOpenId(null); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"><XCircle className="w-4 h-4" /> Cancelar / Falló</button>
-                  )}
-                </div>
-              )}
-            </div>
+      {/* CABECERA COMPACTA EN 1 NIVEL */}
+      <div className="flex flex-col gap-2 mb-2.5 pl-1.5 relative z-20">
+        {/* Badges críticos (solo si existen) */}
+        {(j.isUrgent || j.tripType === 'simple' || j.fleetGroup || j.checklist?.transitNotes || j.draft?.formData?.transitNotes || (j.expenses && j.expenses.length > 0)) && (
+          <div className="flex items-center flex-wrap gap-1.5">
+            {j.isUrgent && (
+              <span className="bg-red-600 text-white px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1">
+                <AlertCircle className="w-3 h-3" /> URGENTE
+              </span>
+            )}
+            {j.tripType === 'simple' && (
+              <span className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider">SERVICIO</span>
+            )}
+            {j.fleetGroup && (
+              <span className="bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider border border-blue-200 dark:border-blue-800/60">CONVOY</span>
+            )}
+            {(j.checklist?.transitNotes || j.draft?.formData?.transitNotes) && (
+              <span className="bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800/60 px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1">
+                <AlertCircle className="w-3 h-3" /> NOTA EN RUTA
+              </span>
+            )}
+            {j.expenses && j.expenses.length > 0 && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setExpenseModalJob && setExpenseModalJob(j); }}
+                className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60 px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wider flex items-center gap-1 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+                title="Ver / registrar gastos"
+              >
+                <Receipt className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                {j.expenses.length} (${j.expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0).toLocaleString('es-CL')})
+              </button>
+            )}
           </div>
+        )}
 
-          <div className="flex items-center gap-2.5">
+        {/* Fila principal: Foto + Vehículo/Cliente + Fecha + Menú */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
             {(() => {
               const displayPhoto = j.checklist?.photos?.front || j.draft?.formData?.photos?.front || latestVehiclePhotos[ident];
               if (!displayPhoto) return null;
@@ -825,280 +749,416 @@ export default function JobCard({ j, ...props }) {
                   src={displayPhoto}
                   alt="Frente"
                   onClick={(e) => { e.stopPropagation(); setFullScreenPhoto(displayPhoto); }}
-                  className="w-10 h-10 rounded-md object-cover border border-slate-200 dark:border-slate-700 cursor-pointer hover:opacity-80 transition-opacity shrink-0"
+                  className="w-10 h-10 rounded-md object-cover border border-slate-200 dark:border-slate-700 cursor-pointer hover:opacity-80 transition-opacity shrink-0 mt-0.5"
                 />
               );
             })()}
             <div className="min-w-0 flex-1">
               {j.tripType === 'simple' ? (
-                <p className="text-base font-bold text-slate-900 dark:text-slate-100 leading-tight mt-0.5 break-words pr-2">{j.description || 'Servicio en Terreno'}</p>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">{j.description || 'Servicio en Terreno'}</p>
               ) : (
-                <p className="text-base font-bold text-slate-900 dark:text-slate-100 leading-tight mt-0.5 break-words pr-2 tracking-tight">{j.brand} {j.model}</p>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug truncate tracking-tight">{j.brand} {j.model}</p>
               )}
-              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5 uppercase tracking-wider flex items-center flex-wrap gap-2">
-                {j.client}
-                {j.fleetGroup && <span className="bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 px-1.5 py-0.5 rounded text-[10px] font-semibold border border-blue-200 dark:border-blue-800/60">EN FLOTA (CONVOY)</span>}
-              </p>
-              {j.createdBy && (
-                <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 truncate">Creado por: {j.createdBy}</p>
-              )}
-              {lastCompletedTrip && (
-                <div
-                  className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 mt-1 font-medium bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 px-2 py-0.5 rounded-md w-fit max-w-full"
-                  title={`Último traslado realizado por ${lastCompletedTrip.driverName}${lastCompletedTrip.dateStr ? ` el ${lastCompletedTrip.dateStr}` : ''}`}
-                >
-                  <User className="w-3 h-3 text-slate-400 shrink-0" />
-                  <span className="truncate">
-                    Último traslado: <strong className="text-slate-700 dark:text-slate-200 font-semibold">{lastCompletedTrip.driverName}</strong>{lastCompletedTrip.dateStr ? ` (${lastCompletedTrip.dateStr})` : ''}
+              <div className="flex items-center flex-wrap gap-1.5 mt-1">
+                {ident !== 'S/N' && (
+                  <div className="transform scale-[0.78] origin-left -mr-4">
+                    {j.plate && j.plate !== 'S/N' ? (
+                      <LicensePlateBadge text={j.plate} />
+                    ) : (
+                      <VinPlateBadge vin={j.vin || ident} compact />
+                    )}
+                  </div>
+                )}
+                {j.client && (
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate">
+                    {j.client}
                   </span>
-                </div>
+                )}
+              </div>
+              {j.plate && j.plate !== 'S/N' && j.vin && j.vin !== j.plate && (
+                <div className="mt-1"><VinPlateBadge vin={j.vin} compact /></div>
               )}
             </div>
+          </div>
+
+          <div className="flex items-center gap-1 relative shrink-0 z-50">
+            {j.scheduledDate && (
+              <div className="bg-slate-50 dark:bg-slate-800/80 rounded-md px-2 py-1 flex flex-col items-center justify-center border border-slate-200 dark:border-slate-700 mr-0.5">
+                <span className="text-[9px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider leading-none">
+                  {(() => {
+                    const today = new Date(); today.setHours(0, 0, 0, 0);
+                    const [y, m, d] = j.scheduledDate.split('-');
+                    const schedDate = new Date(y, m - 1, d); schedDate.setHours(0, 0, 0, 0);
+                    const diffDays = Math.round((schedDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+                    if (diffDays === 0) return 'HOY';
+                    if (diffDays === 1) return 'MAÑ';
+                    return `${d}/${m}`;
+                  })()}
+                </span>
+                <span className="text-[11px] font-mono font-bold text-slate-800 dark:text-slate-200 mt-0.5 leading-none">{j.scheduledTime || '--:--'}</span>
+              </div>
+            )}
+            {isAdminView && <button onClick={() => onEditJob(j)} className="p-1.5 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-md transition-colors border border-slate-200 dark:border-slate-700" title="Editar"><Edit2 className="w-3.5 h-3.5" /></button>}
+            <button onClick={() => setMenuOpenId(menuOpenId === j.id ? null : j.id)} className="p-1.5 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-md transition-colors border border-slate-200 dark:border-slate-700" title="Más opciones"><MoreVertical className="w-3.5 h-3.5" /></button>
+            {menuOpenId === j.id && (
+              <div className="absolute right-0 top-9 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg rounded-lg w-56 z-[999] overflow-hidden text-xs text-slate-700 dark:text-slate-200 divide-y divide-slate-100 dark:divide-slate-800">
+                <button onClick={async () => {
+                  const url = `${window.location.origin}/?client=${encodeURIComponent(j.client || 'Sin Cliente')}`;
+                  const textToShare = `📍 Sigue en tiempo real todos los traslados de ${j.client || 'tu empresa'} aquí:\n${url}`;
+                  const copied = await copyTextToClipboard(textToShare);
+                  if (copied) {
+                    showAlert("✅ Portal de Cliente copiado. ¡Pégalo en WhatsApp!");
+                  } else {
+                    showAlert("❌ [ERR-CLIP-02] Tu navegador bloqueó el copiado automático.");
+                  }
+                  setMenuOpenId(null);
+                }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-blue-600 dark:text-blue-400"><Navigation className="w-4 h-4" /> Portal Cliente</button>
+
+                {isAccepted && (
+                  <button onClick={() => {
+                    const url = `${window.location.origin}/?client=${encodeURIComponent(j.client || 'Sin Cliente')}`;
+                    const textToShare = `📍 Hola! El vehículo ${ident} va en camino a ${j.destination || 'su destino'}. Puedes seguir el traslado en tiempo real aquí:\n${url}`;
+                    window.open(`https://wa.me/?text=${encodeURIComponent(textToShare)}`, '_blank');
+                    setMenuOpenId(null);
+                  }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-emerald-600 dark:text-emerald-400"><Share2 className="w-4 h-4" /> Notificar Receptor</button>
+                )}
+
+                {cpyWapp && (
+                  <button onClick={() => { cpyWapp(j); setMenuOpenId(null); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300">
+                    <Copy className="w-4 h-4" /> Copiar Resumen WhatsApp
+                  </button>
+                )}
+
+                {(isAccepted || isAdminView) && (
+                  <button onClick={() => { setExpenseModalJob && setExpenseModalJob(j); setMenuOpenId(null); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-emerald-600 dark:text-emerald-400">
+                    <Receipt className="w-4 h-4" /> Ingreso de Gastos
+                  </button>
+                )}
+
+                {isAccepted && j.phase && j.phase !== 'claimed' && (isAdminView || j.acceptedByEmail === currentUserEmail) && (
+                  <button onClick={() => handleUndoPhase(j)} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-amber-600 dark:text-amber-400">
+                    <RefreshCw className="w-4 h-4" /> Deshacer último paso
+                  </button>
+                )}
+
+                {isAccepted && (isAdminView || j.acceptedByEmail === currentUserEmail) && (
+                  <button onClick={() => { setRelayPromptJob(j); setMenuOpenId(null); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"><Users className="w-4 h-4" /> Traspaso a Compañero</button>
+                )}
+
+                {isAdminView && (
+                  <button onClick={() => { setForceCloseJob(j); setMenuOpenId(null); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle className="w-4 h-4" /> Forzar Cierre
+                  </button>
+                )}
+
+                {isAdminView && j.fleetGroup && (
+                  <button onClick={() => {
+                    showConfirm("¿Quitar este vehículo del grupo de flota?", async () => {
+                      try { await updateDoc(doc(db, 'transport_jobs', j.id), { fleetGroup: deleteField() }); setMenuOpenId(null); showAlert("Vehículo removido de la flota."); } catch { showAlert("Error al desagrupar."); }
+                    });
+                  }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300">
+                    <Truck className="w-4 h-4" /> Quitar de Flota
+                  </button>
+                )}
+
+                {isAccepted && (!j.phase || j.phase === 'claimed' || j.phase === 'arrived_pickup') && (isAdminView || j.acceptedByEmail === currentUserEmail) && (
+                  <button onClick={() => { showConfirm("¿Deseas cancelar la aceptación?", async () => { try { await updateDoc(doc(db, 'transport_jobs', j.id), { status: 'pending', acceptedByEmail: deleteField(), phase: deleteField(), liveLocation: deleteField(), arrivedPickupAt: deleteField(), waitTimeMinutes: deleteField() }); setMenuOpenId(null); showAlert("✅ Traslado liberado."); } catch { showAlert("Error al liberar."); } }); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 text-amber-600 dark:text-amber-400 hover:bg-slate-50 dark:hover:bg-slate-800">
+                    <X className="w-4 h-4" /> Cancelar Aceptación (Soltar)
+                  </button>
+                )}
+
+                {(isAdminView || j.acceptedByEmail === currentUserEmail) && (
+                  <button onClick={() => { setJobToFail(j); setMenuOpenId(null); }} className="w-full text-left px-3 py-2.5 font-semibold flex items-center gap-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"><XCircle className="w-4 h-4" /> Cancelar / Falló</button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
 
-      <div className="mt-1 relative z-10 flex flex-col pt-1 pb-1 pl-1.5">
-        {/* TIMELINE SECTION */}
-        <div className="relative pl-6 flex flex-col gap-3.5">
+      {/* BLOQUE DE RUTA LIMPIO */}
+      <div className="relative z-10 flex flex-col pl-1.5">
+        <div className="bg-slate-50/90 dark:bg-slate-800/40 rounded-lg border border-slate-200/80 dark:border-slate-800 px-3 py-2.5">
+          <div className="relative pl-5 flex flex-col gap-2">
+            {(j.destination || j.tripType !== 'simple') && (
+              <div className="absolute left-[4px] top-[9px] bottom-[9px] w-px bg-slate-300 dark:bg-slate-700 z-10"></div>
+            )}
 
-          {/* Continuous Timeline Line */}
-          {(j.destination || j.tripType !== 'simple') && (
-            <div className="absolute left-[7px] top-[12px] bottom-[12px] w-px bg-slate-300 dark:bg-slate-700 z-10"></div>
-          )}
-
-          {/* Date Badge (Right Side) */}
-          {j.scheduledDate && (
-            <div className="absolute right-0 -top-1 bg-slate-100 dark:bg-slate-800 rounded-md px-2.5 py-1.5 flex flex-col items-center justify-center z-30 border border-slate-200 dark:border-slate-700">
-              <span className="text-[9px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider leading-none">
-                {(() => {
-                  const today = new Date(); today.setHours(0, 0, 0, 0);
-                  const [y, m, d] = j.scheduledDate.split('-');
-                  const schedDate = new Date(y, m - 1, d); schedDate.setHours(0, 0, 0, 0);
-                  const diffDays = Math.round((schedDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-                  if (diffDays === 0) return 'HOY';
-                  if (diffDays === 1) return 'MAÑANA';
-                  return `${d}/${m}`;
-                })()}
-              </span>
-              <span className="text-xs font-mono font-bold text-slate-800 dark:text-slate-200 mt-1 leading-none">{j.scheduledTime || '--:--'}</span>
+            {/* Origin */}
+            <div className="relative flex items-baseline gap-1.5">
+              <div className="absolute -left-[20px] top-1.5 w-2.5 h-2.5 rounded-full bg-slate-400 dark:bg-slate-500 z-20 ring-2 ring-slate-50 dark:ring-slate-900"></div>
+              <span className="text-[11px] text-slate-400 dark:text-slate-500 font-medium shrink-0">{j.tripType === 'simple' ? 'Lugar:' : 'Desde:'}</span>
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 leading-snug uppercase truncate">{j.origin || 'Por definir'}</span>
             </div>
-          )}
 
-          {/* Origin */}
-          <div className="relative">
-            <div className="absolute -left-[21px] top-1.5 w-2.5 h-2.5 rounded-full bg-slate-400 dark:bg-slate-500 z-20"></div>
-
-            <div className="flex items-baseline gap-1.5">
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium shrink-0">{j.tripType === 'simple' ? 'Lugar:' : 'Desde:'}</p>
-              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 pr-16 leading-snug uppercase">{j.origin || 'Por definir'}</p>
-            </div>
-          </div>
-
-          {/* Intermediate Tags (PRT, Regiones, Waypoints) */}
-          {(j.tripType !== 'simple' || j.waypoints?.length > 0) && (
-            <div className="relative z-20 py-0.5 flex flex-col items-start gap-2">
-              {j.tripType === 'revision' && (
-                <div className="relative inline-block bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-2.5 py-0.5 rounded">
-                  <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
-                    1RA PARADA: {j.destination ? j.destination.split(' -> ')[0] : 'PRT'}
-                  </p>
-                </div>
-              )}
-              {j.tripType === 'revision' && j.rtData?.isRejection && (
-                <div className="relative inline-block bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 px-2.5 py-0.5 rounded">
-                  <p className="text-[10px] font-bold text-red-700 dark:text-red-400 uppercase tracking-wider">
-                    POR RECHAZO: {j.rtData.rejectionType === 'mecanico' ? 'MECÁNICO' : 'VISUAL'}{j.rtData.rejectionReason ? ` · ${j.rtData.rejectionReason}` : ''}
-                  </p>
-                </div>
-              )}
-              {rtDeadlineInfo && (
-                <div className={`relative inline-flex items-center gap-1 border px-2.5 py-0.5 rounded ${getPrtDeadlineBadgeClass(rtDeadlineInfo.status)}`}>
-                  <Clock className="w-3 h-3 shrink-0" />
-                  <p className="text-[10px] font-bold uppercase tracking-wider">
+            {/* Intermediate Tags (PRT, Regiones, Waypoints) */}
+            {(j.tripType === 'revision' || j.tripType === 'viaje' || (j.waypoints && j.waypoints.length > 0)) && (
+              <div className="relative z-20 flex flex-wrap items-center gap-1.5 py-0.5">
+                {j.tripType === 'revision' && (
+                  <span className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-2 py-0.5 rounded text-[10px] font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
+                    PRT: {j.destination ? j.destination.split(' -> ')[0] : 'Planta'}
+                  </span>
+                )}
+                {j.tripType === 'revision' && j.rtData?.isRejection && (
+                  <span className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 px-2 py-0.5 rounded text-[10px] font-bold text-red-700 dark:text-red-400 uppercase tracking-wider">
+                    RECHAZO {j.rtData.rejectionType === 'mecanico' ? 'MECÁNICO' : 'VISUAL'}{j.rtData.rejectionReason ? ` · ${j.rtData.rejectionReason}` : ''}
+                  </span>
+                )}
+                {rtDeadlineInfo && (
+                  <span className={`inline-flex items-center gap-1 border px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${getPrtDeadlineBadgeClass(rtDeadlineInfo.status)}`}>
+                    <Clock className="w-3 h-3 shrink-0" />
                     {rtDeadlineInfo.label}
-                  </p>
-                </div>
-              )}
-              {j.tripType === 'viaje' && (
-                <div className="relative inline-block bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 px-2.5 py-0.5 rounded">
-                  <p className="text-[10px] font-semibold text-blue-700 dark:text-blue-400 uppercase tracking-wider">
+                  </span>
+                )}
+                {j.tripType === 'viaje' && (
+                  <span className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 px-2 py-0.5 rounded text-[10px] font-semibold text-blue-700 dark:text-blue-400 uppercase tracking-wider">
                     A REGIONES
-                  </p>
-                </div>
-              )}
-              {j.waypoints && j.waypoints.length > 0 && (
-                <div className="relative inline-block bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-2.5 py-0.5 rounded">
-                  <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
-                    {j.waypoints.length} PARADA{j.waypoints.length > 1 ? 'S' : ''} INTERMEDIA{j.waypoints.length > 1 ? 'S' : ''}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Destination */}
-          {(j.destination || j.tripType !== 'simple') && (
-            <div className="relative">
-              <div className="absolute -left-[21px] top-1.5 w-2.5 h-2.5 rounded-full bg-blue-600 z-20"></div>
-              <div className="flex items-baseline gap-1.5">
-                <p className="text-xs text-blue-600 dark:text-blue-400 font-medium shrink-0">Hasta:</p>
-                <p className="text-sm font-semibold text-blue-700 dark:text-blue-300 pr-16 leading-snug uppercase">{j.tripType === 'revision' ? getRtFinalDestination(j) : (j.destination || 'Por definir')}</p>
+                  </span>
+                )}
+                {j.waypoints && j.waypoints.length > 0 && (
+                  <span className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-2 py-0.5 rounded text-[10px] font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
+                    {j.waypoints.length} PARADA{j.waypoints.length > 1 ? 'S' : ''}
+                  </span>
+                )}
               </div>
-            </div>
-          )}
+            )}
+
+            {/* Destination */}
+            {(j.destination || j.tripType !== 'simple') && (
+              <div className="relative flex items-baseline gap-1.5">
+                <div className="absolute -left-[20px] top-1.5 w-2.5 h-2.5 rounded-full bg-blue-600 z-20 ring-2 ring-slate-50 dark:ring-slate-900"></div>
+                <span className="text-[11px] text-blue-600/80 dark:text-blue-400/80 font-medium shrink-0">Hasta:</span>
+                <span className="text-xs font-semibold text-blue-700 dark:text-blue-300 leading-snug uppercase truncate">{j.tripType === 'revision' ? getRtFinalDestination(j) : (j.destination || 'Por definir')}</span>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Contacts & Info Button */}
-        {(j.originContactName || j.contactName || j.originContactPhone || j.contactPhone || j.originAddress || j.originCommune || j.destContactName || j.destContactPhone || j.destAddress || j.destCommune || (j.waypoints && j.waypoints.length > 0)) && (
-          <div className="mt-3.5 mb-1 flex">
-            <button
-              onClick={() => setShowDetails(!showDetails)}
-              className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-md px-2.5 py-1 transition-colors"
-            >
-              <MapPin className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
-              <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                {showDetails ? 'Ocultar Detalles' : 'Contactos y Waze'}
-              </span>
-            </button>
-          </div>
-        )}
-
-        {showDetails && (
-          <div className="mt-3 mb-3 space-y-2 relative z-20">
-            {/* BLOQUE ORIGEN */}
-            {(j.originContactName || j.contactName || j.originContactPhone || j.contactPhone || j.originAddress || j.originCommune) && (
-              <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-col gap-2">
-                {(j.originContactName || j.contactName || j.originContactPhone || j.contactPhone) && (
-                  <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-md border border-slate-200 dark:border-slate-800">
-                    <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                      <div className="bg-emerald-50 dark:bg-emerald-950/40 p-1.5 rounded shrink-0 border border-emerald-200 dark:border-emerald-800/60"><Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /></div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate">Encargado Origen</p>
-                        <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{j.originContactName || j.contactName || 'No especificado'}</p>
-                      </div>
-                    </div>
-                    {(j.originContactPhone || j.contactPhone) && (
-                      <div className="flex gap-1.5 shrink-0">
-                        <a href={`https://wa.me/${(j.originContactPhone || j.contactPhone).replace(/[^\d]/g, '')}?text=${encodeURIComponent('Hola ' + (j.originContactName || j.contactName || '') + ', soy de LogisticAPP y voy a retirar el vehículo.')}`} target="_blank" rel="noopener noreferrer" className="bg-emerald-600 hover:bg-emerald-700 text-white w-8 h-8 rounded-md flex items-center justify-center transition-colors" title="WhatsApp"><MessageSquare className="w-3.5 h-3.5" /></a>
-                        <a href={`tel:${(j.originContactPhone || j.contactPhone).replace(/[^\d+]/g, '')}`} className="bg-slate-700 hover:bg-slate-800 text-white w-8 h-8 rounded-md flex items-center justify-center transition-colors" title="Llamar"><Phone className="w-3.5 h-3.5" /></a>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {(j.originAddress || j.originCommune) && (
-                  <div className="flex justify-between items-center bg-slate-50 dark:bg-slate-800/40 p-2 rounded-md border border-slate-200 dark:border-slate-800">
-                    <p className="text-xs font-medium text-slate-600 dark:text-slate-300 truncate mr-2"><MapPin className="w-3.5 h-3.5 inline mr-1 text-slate-400" />{j.originAddress}{j.originAddress && j.originCommune ? ', ' : ''}{j.originCommune}</p>
-                    {isAccepted && (
-                      <a href={`https://waze.com/ul?q=${encodeURIComponent(`${j.originAddress || ''} ${j.originCommune || ''}`)}&navigate=yes`} target="_blank" rel="noopener noreferrer" className="bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 text-blue-700 dark:text-blue-300 px-2.5 py-1 rounded text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1 shrink-0 transition-colors border border-blue-200 dark:border-blue-800/60"><Navigation className="w-3 h-3" /> Waze</a>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* BLOQUE DESTINO */}
-            {(j.destContactName || j.destContactPhone || j.destAddress || j.destCommune) && (
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-col gap-2">
-                {(j.destContactName || j.destContactPhone) && (
-                  <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-md border border-slate-200 dark:border-slate-800">
-                    <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                      <div className="bg-blue-50 dark:bg-blue-950/50 p-1.5 rounded shrink-0 border border-blue-200 dark:border-blue-800/60"><Users className="w-4 h-4 text-blue-600 dark:text-blue-400" /></div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate">Encargado Destino</p>
-                        <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{j.destContactName || 'No especificado'}</p>
-                      </div>
-                    </div>
-                    {j.destContactPhone && (
-                      <div className="flex gap-1.5 shrink-0">
-                        <a href={`https://wa.me/${j.destContactPhone.replace(/[^\d]/g, '')}?text=${encodeURIComponent('Hola ' + (j.destContactName || '') + ', soy de LogisticAPP y voy en camino al destino con el vehículo.')}`} target="_blank" rel="noopener noreferrer" className="bg-emerald-600 hover:bg-emerald-700 text-white w-8 h-8 rounded-md flex items-center justify-center transition-colors" title="WhatsApp"><MessageSquare className="w-3.5 h-3.5" /></a>
-                        <a href={`tel:${j.destContactPhone.replace(/[^\d+]/g, '')}`} className="bg-slate-700 hover:bg-slate-800 text-white w-8 h-8 rounded-md flex items-center justify-center transition-colors" title="Llamar"><Phone className="w-3.5 h-3.5" /></a>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {(j.destAddress || j.destCommune) && (
-                  <div className="flex justify-between items-center bg-blue-50/60 dark:bg-blue-950/30 p-2 rounded-md border border-blue-200 dark:border-blue-800/60">
-                    <p className="text-xs font-medium text-blue-800 dark:text-blue-300 truncate mr-2"><MapPin className="w-3.5 h-3.5 inline mr-1 text-blue-500" />{j.destAddress}{j.destAddress && j.destCommune ? ', ' : ''}{j.destCommune}</p>
-                    {isAccepted && (
-                      <a href={`https://waze.com/ul?q=${encodeURIComponent(`${j.destAddress || ''} ${j.destCommune || ''}`)}&navigate=yes`} target="_blank" rel="noopener noreferrer" className="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1 rounded text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1 shrink-0 transition-colors"><Navigation className="w-3 h-3" /> Waze</a>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {j.waypoints && j.waypoints.length > 0 && showDetails && (
-          <div className="mb-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-            <p className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wider mb-1.5 flex items-center gap-1"><MapPin className="w-3 h-3" /> Ruta intermedia:</p>
-            <div className="flex flex-col gap-1">
-              {j.waypoints.map((wp, i) => (
-                <span key={i} className="text-xs font-medium text-slate-700 dark:text-slate-300 leading-snug break-words"><span className="font-mono font-semibold mr-1 text-slate-500">{i + 1}.</span> {wp}</span>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* STATUS AND ANIMATION */}
+        {/* STEPPER HORIZONTAL + CONDUCTOR CON AVATAR + PUNTO EN VIVO */}
         {(() => {
-          let statusIcon = <CheckCircle className="w-4 h-4 text-blue-600 dark:text-blue-400" />;
-          let statusTitle = isAccepted ? (j.assignedDrivers?.find(d => d.email === j.acceptedByEmail)?.name || "Conductor") : "Buscando conductor";
-          let statusSub = isAccepted ? (j.tripType === 'simple' ? `Asignado a ${j.origin}` : `Retira en ${j.origin}`) : `Para ${j.origin}`;
-          let animationType = 'searching';
+          const acceptedDriverObj = drivers?.find(d => d.email === j.acceptedByEmail) || j.assignedDrivers?.find(d => d.email === j.acceptedByEmail);
+          const acceptedDriverName = acceptedDriverObj?.name || (j.acceptedByEmail ? j.acceptedByEmail.split('@')[0] : null);
+          const preAssignedNames = !isAccepted && j.assignedDrivers?.length > 0 ? j.assignedDrivers.map(d => d.name).filter(Boolean) : [];
+
+          let statusTitle = isAccepted ? (acceptedDriverName || 'Conductor asignado') : 'Buscando conductor';
+          let statusSub = isAccepted ? (j.tripType === 'simple' ? `Asignado a ${j.origin || '-'}` : `Retira en ${j.origin || '-'}`) : (preAssignedNames.length > 0 ? `Asignado a: ${preAssignedNames.join(', ')}` : 'Disponible para la flota');
+          let currentStepIdx = isAccepted ? 0 : -1;
+          let isInTransit = false;
+          let isRejectedPrt = false;
 
           if (j.tripType === 'revision' && step4Done) {
-            statusTitle = j.prt_result === 'rechazado' ? 'Revisión Rechazada' : 'Revisión Aprobada';
-            statusIcon = <CheckCircle className={`w-4 h-4 ${j.prt_result === 'rechazado' ? 'text-red-500' : 'text-emerald-600'}`} />;
-            statusSub = `En camino a: ${getRtFinalDestination(j)}`;
-            animationType = j.prt_result === 'rechazado' ? 'prt_rejected' : 'prt_approved';
+            isRejectedPrt = j.prt_result === 'rechazado';
+            statusTitle = isRejectedPrt ? 'Revisión Rechazada' : 'Revisión Aprobada';
+            statusSub = `En camino a ${getRtFinalDestination(j)}`;
+            currentStepIdx = 2;
+            isInTransit = true;
           } else if (step3Done || j.phase === 'arrived_destination') {
-            statusTitle = j.tripType === 'simple' ? 'Trabajo Terminado' : (j.tripType === 'revision' ? 'En PRT' : 'Llegué a destino');
-            statusSub = j.tripType === 'simple' ? (j.destination || '') : (j.tripType === 'revision' ? 'Planta' : j.destination);
-            animationType = (j.tripType === 'simple' || j.phase === 'arrived_destination' || step4Done) ? 'completed' : 'arrived';
+            statusTitle = j.tripType === 'simple' ? 'Trabajo Terminado' : (j.tripType === 'revision' ? 'En Planta PRT' : 'Llegó a destino');
+            statusSub = j.tripType === 'simple' ? (j.destination || '') : (j.tripType === 'revision' ? 'Realizando inspección' : (j.destination || ''));
+            currentStepIdx = j.tripType === 'revision' && j.phase !== 'arrived_destination' ? 2 : 3;
           } else if (j.phase === 'arrived_waypoint') {
             statusTitle = 'En Parada Intermedia';
             statusSub = (j.waypoints && j.waypoints[0]) || '';
-            animationType = 'arrived';
+            currentStepIdx = 2;
           } else if (j.phase === 'departed_waypoint' || j.phase === 'picked_up' || step2Done) {
             statusTitle = j.phase === 'departed_waypoint' ? 'Camino a Destino Final' : (j.tripType === 'simple' ? 'Realizando Trabajo' : (j.waypoints?.length > 0 ? 'Camino a 1ra Parada' : 'Vehículo en ruta'));
-            statusSub = '';
-            animationType = 'transit';
+            statusSub = j.tripType === 'revision' ? 'Hacia Planta PRT' : (j.destination ? `Hacia ${j.destination}` : '');
+            currentStepIdx = 2;
+            isInTransit = true;
           } else if (j.phase === 'arrived_pickup') {
-            statusTitle = j.tripType === 'simple' ? 'En Lugar' : 'Vehículo en mi poder';
-            statusSub = '';
-            animationType = 'picked_up';
+            statusTitle = j.tripType === 'simple' ? 'En el lugar' : 'En punto de retiro';
+            statusSub = j.origin || '';
+            currentStepIdx = 1;
           } else if (isAccepted) {
-            const driverName = j.assignedDrivers?.find(d => d.email === j.acceptedByEmail)?.name;
-            statusTitle = driverName ? `Conductor asignado: ${driverName}` : 'Conductor asignado';
-            animationType = 'assigned';
+            statusTitle = 'Conductor asignado';
+            statusSub = j.tripType === 'simple' ? `Va hacia ${j.origin || 'el lugar'}` : `Retira en ${j.origin || 'origen'}`;
+            currentStepIdx = 0;
           }
 
+          const stepLabels = j.tripType === 'revision'
+            ? ['Asignado', 'Retiro', 'PRT', 'Destino']
+            : (j.tripType === 'simple'
+              ? ['Asignado', 'En lugar', 'En curso', 'Listo']
+              : ['Asignado', 'Retiro', 'En ruta', 'Destino']);
+
           return (
-            <div className="mt-2 pt-3 flex flex-col border-t border-slate-200 dark:border-slate-800">
-              {animationType === 'searching' ? (
-                <div className="flex items-center justify-center gap-2 mb-2 mt-0.5">
-                  <Search className="w-3.5 h-3.5 text-slate-400" />
-                  <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">{statusTitle}</p>
+            <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex flex-col gap-2">
+              {!isAccepted ? (
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {preAssignedNames.length > 0 ? (
+                      <div className="w-6 h-6 rounded-full bg-amber-100 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/60 text-amber-700 dark:text-amber-300 text-[10px] font-bold flex items-center justify-center shrink-0">
+                        {getDriverInitials(preAssignedNames[0])}
+                      </div>
+                    ) : (
+                      <div className="w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 flex items-center justify-center shrink-0">
+                        <Search className="w-3 h-3" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">{statusTitle}</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{statusSub}</p>
+                    </div>
+                  </div>
                 </div>
               ) : (
-                <div className="flex items-center gap-2.5 w-full bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-md border border-slate-200 dark:border-slate-800 mb-2">
-                  <div className="p-1 shrink-0 bg-white dark:bg-slate-900 rounded border border-slate-200 dark:border-slate-700">
-                    {statusIcon}
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className={`w-7 h-7 rounded-full border text-[10px] font-bold flex items-center justify-center shrink-0 ${isRejectedPrt ? 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300' : 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800/60 text-blue-700 dark:text-blue-300'}`} title={acceptedDriverName || ''}>
+                        {getDriverInitials(acceptedDriverName)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          {isInTransit && (
+                            <span className="relative flex h-2 w-2 shrink-0">
+                              <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${isRejectedPrt ? 'bg-red-400' : 'bg-blue-400'}`}></span>
+                              <span className={`relative inline-flex rounded-full h-2 w-2 ${isRejectedPrt ? 'bg-red-500' : 'bg-blue-600'}`}></span>
+                            </span>
+                          )}
+                          <p className="font-semibold text-xs text-slate-800 dark:text-slate-100 truncate">{statusTitle}</p>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {acceptedDriverName}{statusSub ? ` · ${statusSub}` : ''}
+                        </p>
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-xs text-slate-800 dark:text-slate-100 truncate">{statusTitle}</p>
-                    {statusSub && <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{statusSub}</p>}
-                  </div>
-                </div>
-              )}
 
-              {animationType !== 'searching' && (
-                <div className="scale-75 origin-top mb-[-2rem]">
-                  <StatusAnimation type={animationType} vehicleType={j.vehicleType} isChassisCab={j.isChassisCab} origin={j.origin} destination={j.tripType === 'revision' ? getRtFinalDestination(j) : j.destination} assignedDrivers={j.assignedDrivers} />
+                  {/* Stepper horizontal minimalista */}
+                  <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                    {stepLabels.map((lbl, idx) => {
+                      const isDone = idx < currentStepIdx;
+                      const isCurrent = idx === currentStepIdx;
+                      return (
+                        <div key={lbl} className="flex flex-col gap-1">
+                          <div className={`h-1 rounded-full transition-colors ${isDone ? 'bg-emerald-500' : (isCurrent ? (isRejectedPrt ? 'bg-red-500' : 'bg-blue-600') : 'bg-slate-200 dark:bg-slate-700')}`} />
+                          <span className={`text-[9px] font-semibold uppercase tracking-wide truncate ${isCurrent ? (isRejectedPrt ? 'text-red-600 dark:text-red-400' : 'text-blue-600 dark:text-blue-400') : (isDone ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500')}`}>
+                            {lbl}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Acordeón discreto: Contactos, Waze y Metadatos secundarios */}
+        {(() => {
+          const hasContactsOrRouteDetails = Boolean(j.originContactName || j.contactName || j.originContactPhone || j.contactPhone || j.originAddress || j.originCommune || j.destContactName || j.destContactPhone || j.destAddress || j.destCommune || (j.waypoints && j.waypoints.length > 0));
+          const hasSecondaryMeta = Boolean(j.createdBy || lastCompletedTrip);
+          if (!hasContactsOrRouteDetails && !hasSecondaryMeta) return null;
+
+          return (
+            <div className="mt-2.5">
+              <button
+                type="button"
+                onClick={() => setShowDetails(!showDetails)}
+                className="w-full flex items-center justify-between gap-1.5 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-md px-2.5 py-1.5 transition-colors text-left"
+              >
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate">
+                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  {hasContactsOrRouteDetails ? 'Contactos, Waze y detalles' : 'Detalles del traslado'}
+                </span>
+                {showDetails ? <ChevronUp className="w-3.5 h-3.5 text-slate-400 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+              </button>
+
+              {showDetails && (
+                <div className="mt-2 space-y-2 relative z-20">
+                  {/* Metadatos secundarios */}
+                  {hasSecondaryMeta && (
+                    <div className="bg-slate-50 dark:bg-slate-800/40 rounded-md border border-slate-200 dark:border-slate-800 px-2.5 py-2 space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      {j.createdBy && (
+                        <p className="truncate">Creado por: <span className="font-semibold text-slate-700 dark:text-slate-200">{j.createdBy}</span></p>
+                      )}
+                      {lastCompletedTrip && (
+                        <p className="flex items-center gap-1.5 truncate">
+                          <User className="w-3 h-3 text-slate-400 shrink-0" />
+                          <span className="truncate">
+                            Último traslado: <strong className="text-slate-700 dark:text-slate-200 font-semibold">{lastCompletedTrip.driverName}</strong>{lastCompletedTrip.dateStr ? ` (${lastCompletedTrip.dateStr})` : ''}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* BLOQUE ORIGEN */}
+                  {(j.originContactName || j.contactName || j.originContactPhone || j.contactPhone || j.originAddress || j.originCommune) && (
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-col gap-2">
+                      {(j.originContactName || j.contactName || j.originContactPhone || j.contactPhone) && (
+                        <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/50 p-2 rounded-md border border-slate-200 dark:border-slate-800">
+                          <div className="flex items-center gap-2 flex-1 min-w-0">
+                            <div className="bg-emerald-50 dark:bg-emerald-950/40 p-1.5 rounded shrink-0 border border-emerald-200 dark:border-emerald-800/60"><Users className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /></div>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate">Encargado Origen</p>
+                              <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{j.originContactName || j.contactName || 'No especificado'}</p>
+                            </div>
+                          </div>
+                          {(j.originContactPhone || j.contactPhone) && (
+                            <div className="flex gap-1.5 shrink-0">
+                              <a href={`https://wa.me/${(j.originContactPhone || j.contactPhone).replace(/[^\d]/g, '')}?text=${encodeURIComponent('Hola ' + (j.originContactName || j.contactName || '') + ', soy de LogisticAPP y voy a retirar el vehículo.')}`} target="_blank" rel="noopener noreferrer" className="bg-emerald-600 hover:bg-emerald-700 text-white w-7 h-7 rounded-md flex items-center justify-center transition-colors" title="WhatsApp"><MessageSquare className="w-3.5 h-3.5" /></a>
+                              <a href={`tel:${(j.originContactPhone || j.contactPhone).replace(/[^\d+]/g, '')}`} className="bg-slate-700 hover:bg-slate-800 text-white w-7 h-7 rounded-md flex items-center justify-center transition-colors" title="Llamar"><Phone className="w-3.5 h-3.5" /></a>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {(j.originAddress || j.originCommune) && (
+                        <div className="flex justify-between items-center bg-slate-50 dark:bg-slate-800/40 p-2 rounded-md border border-slate-200 dark:border-slate-800">
+                          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 truncate mr-2"><MapPin className="w-3.5 h-3.5 inline mr-1 text-slate-400" />{j.originAddress}{j.originAddress && j.originCommune ? ', ' : ''}{j.originCommune}</p>
+                          {isAccepted && (
+                            <a href={`https://waze.com/ul?q=${encodeURIComponent(`${j.originAddress || ''} ${j.originCommune || ''}`)}&navigate=yes`} target="_blank" rel="noopener noreferrer" className="bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 text-blue-700 dark:text-blue-300 px-2 py-1 rounded text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1 shrink-0 transition-colors border border-blue-200 dark:border-blue-800/60"><Navigation className="w-3 h-3" /> Waze</a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* BLOQUE DESTINO */}
+                  {(j.destContactName || j.destContactPhone || j.destAddress || j.destCommune) && (
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-col gap-2">
+                      {(j.destContactName || j.destContactPhone) && (
+                        <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/50 p-2 rounded-md border border-slate-200 dark:border-slate-800">
+                          <div className="flex items-center gap-2 flex-1 min-w-0">
+                            <div className="bg-blue-50 dark:bg-blue-950/50 p-1.5 rounded shrink-0 border border-blue-200 dark:border-blue-800/60"><Users className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" /></div>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate">Encargado Destino</p>
+                              <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{j.destContactName || 'No especificado'}</p>
+                            </div>
+                          </div>
+                          {j.destContactPhone && (
+                            <div className="flex gap-1.5 shrink-0">
+                              <a href={`https://wa.me/${j.destContactPhone.replace(/[^\d]/g, '')}?text=${encodeURIComponent('Hola ' + (j.destContactName || '') + ', soy de LogisticAPP y voy en camino al destino con el vehículo.')}`} target="_blank" rel="noopener noreferrer" className="bg-emerald-600 hover:bg-emerald-700 text-white w-7 h-7 rounded-md flex items-center justify-center transition-colors" title="WhatsApp"><MessageSquare className="w-3.5 h-3.5" /></a>
+                              <a href={`tel:${j.destContactPhone.replace(/[^\d+]/g, '')}`} className="bg-slate-700 hover:bg-slate-800 text-white w-7 h-7 rounded-md flex items-center justify-center transition-colors" title="Llamar"><Phone className="w-3.5 h-3.5" /></a>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {(j.destAddress || j.destCommune) && (
+                        <div className="flex justify-between items-center bg-blue-50/60 dark:bg-blue-950/30 p-2 rounded-md border border-blue-200 dark:border-blue-800/60">
+                          <p className="text-xs font-medium text-blue-800 dark:text-blue-300 truncate mr-2"><MapPin className="w-3.5 h-3.5 inline mr-1 text-blue-500" />{j.destAddress}{j.destAddress && j.destCommune ? ', ' : ''}{j.destCommune}</p>
+                          {isAccepted && (
+                            <a href={`https://waze.com/ul?q=${encodeURIComponent(`${j.destAddress || ''} ${j.destCommune || ''}`)}&navigate=yes`} target="_blank" rel="noopener noreferrer" className="bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1 shrink-0 transition-colors"><Navigation className="w-3 h-3" /> Waze</a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {j.waypoints && j.waypoints.length > 0 && (
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                      <p className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 uppercase tracking-wider mb-1 flex items-center gap-1"><MapPin className="w-3 h-3" /> Ruta intermedia:</p>
+                      <div className="flex flex-col gap-1">
+                        {j.waypoints.map((wp, i) => (
+                          <span key={i} className="text-xs font-medium text-slate-700 dark:text-slate-300 leading-snug break-words"><span className="font-mono font-semibold mr-1 text-slate-500">{i + 1}.</span> {wp}</span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

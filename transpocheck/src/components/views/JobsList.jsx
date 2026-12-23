@@ -6,7 +6,8 @@ import { storage } from '../../firebase';
 import {
   Edit2, MoreVertical, Navigation, Share2, Users, CheckCircle,
   Copy, X, XCircle, MapPin, Clock, FileDown, Search, ChevronUp, ChevronDown,
-  Trash2, Car, Repeat, PenTool, Truck, Plus, FileText, AlertCircle, DollarSign, Map as MapIcon, RefreshCw, Save, HardDrive, FolderUp
+  Trash2, Car, Repeat, PenTool, Truck, Plus, FileText, AlertCircle, DollarSign, Map as MapIcon, RefreshCw, Save, HardDrive, FolderUp,
+  LayoutGrid, List
 } from 'lucide-react';
 import LicensePlateBadge from '../ui/LicensePlateBadge';
 import VinPlateBadge from '../ui/VinPlateBadge';
@@ -41,6 +42,16 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
   const [menuOpenId, setMenuOpenId] = useState(null);
   const attemptedReschedules = useRef(new Set());
   const [auditMode, setAuditMode] = useState(false); // <-- NUEVO: Estado del switch de auditoría
+  const [viewMode, setViewMode] = useState(() => {
+    try { return localStorage.getItem('monitor_view_mode') === 'compact' ? 'compact' : 'cards'; }
+    catch { return 'cards'; }
+  });
+  const [expandedCompactId, setExpandedCompactId] = useState(null);
+  const handleChangeViewMode = (mode) => {
+    setViewMode(mode);
+    setExpandedCompactId(null);
+    try { localStorage.setItem('monitor_view_mode', mode); } catch { /* ignore */ }
+  };
   const [driveBackupModal, setDriveBackupModal] = useState(null);
   const driveBackupCancelRef = useRef(false);
   const [jobToFail, setJobToFail] = useState(null);
@@ -1859,49 +1870,81 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
         </div>
       )}
       {(!isEasyDriverView || easyActiveJobs.length > 3 || localSearchTerm) && (
-        <div className="flex flex-col sm:flex-row gap-3 mb-6 relative z-10">
+        <div className="flex flex-col sm:flex-row gap-2.5 mb-5 relative z-10">
           <div className="relative flex-1">
-            <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none"><Search className="w-5 h-5 text-slate-400" /></div>
-            <input type="text" placeholder="Buscar patente, marca, cliente, origen o destino..." autoComplete="off" autoCorrect="off" spellCheck="false" autoCapitalize="none" className="w-full pl-11 pr-4 py-3.5 bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-800 rounded-xl text-sm font-bold text-slate-700 dark:text-slate-200 outline-none focus:border-blue-500 transition-colors" value={localSearchTerm} onChange={(e) => setLocalSearchTerm(e.target.value)} />
+            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none"><Search className="w-4 h-4 text-slate-400" /></div>
+            <input type="text" placeholder="Buscar patente, marca, cliente, origen o destino..." autoComplete="off" autoCorrect="off" spellCheck="false" autoCapitalize="none" className="w-full pl-10 pr-9 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 outline-none focus:border-blue-500 transition-colors shadow-xs" value={localSearchTerm} onChange={(e) => setLocalSearchTerm(e.target.value)} />
+            {localSearchTerm && (
+              <button
+                type="button"
+                onClick={() => setLocalSearchTerm('')}
+                className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                title="Limpiar búsqueda"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
           <div className="flex gap-2 shrink-0 overflow-x-auto pb-1 sm:pb-0 scrollbar-none items-center">
+          {!isEasyDriverView && (
+            <div className="flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-1 shadow-xs shrink-0">
+              <button
+                type="button"
+                onClick={() => handleChangeViewMode('cards')}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors ${viewMode === 'cards' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                title="Vista Tarjetas"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Tarjetas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeViewMode('compact')}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors ${viewMode === 'compact' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                title="Vista Lista Compacta"
+              >
+                <List className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Compacta</span>
+              </button>
+            </div>
+          )}
           {isAdminView && (
-            <label className="flex items-center gap-2 cursor-pointer bg-white dark:bg-slate-900 px-4 py-3.5 rounded-xl border-2 border-slate-200 dark:border-slate-800 shadow-sm hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800 transition-colors shrink-0">
-              <span className={`text-xs font-black uppercase tracking-widest ${auditMode ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400 dark:text-slate-500 dark:text-slate-400'}`}>Modo Auditoría</span>
+            <label className="flex items-center gap-2 cursor-pointer bg-white dark:bg-slate-900 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xs hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0">
+              <span className={`text-xs font-semibold uppercase tracking-wider ${auditMode ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}`}>Auditoría</span>
               <div className="relative flex items-center">
                 <input type="checkbox" className="sr-only" checked={auditMode} onChange={() => setAuditMode(!auditMode)} />
-                <div className={`block w-8 h-4 rounded-full transition-colors ${auditMode ? 'bg-sky-500' : 'bg-slate-300 dark:bg-slate-700'}`}></div>
+                <div className={`block w-8 h-4 rounded-full transition-colors ${auditMode ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'}`}></div>
                 <div className={`absolute left-0.5 top-0.5 bg-white dark:bg-slate-900 w-3 h-3 rounded-full transition-transform ${auditMode ? 'transform translate-x-4' : ''}`}></div>
               </div>
             </label>
           )}
 
           {canBulkSign && (
-            <button onClick={() => { setBulkSelectedIds([]); setBulkReceiverName(''); setBulkReceiverRut(''); setBulkSignature(null); setShowBulkSign(true); }} className="group bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shadow-md shrink-0">
-              <PenTool className="w-5 h-5" /> Firma Masiva
+            <button onClick={() => { setBulkSelectedIds([]); setBulkReceiverName(''); setBulkReceiverRut(''); setBulkSignature(null); setShowBulkSign(true); }} className="group bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs shrink-0 transition-colors">
+              <PenTool className="w-4 h-4" /> Firma Masiva
             </button>
           )}
           {isAdminView && (
             <>
-              <button type="button" onClick={() => setShowFleetMenu(true)} className="group bg-sky-600 hover:bg-sky-700 text-white px-5 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shadow-md shrink-0">
-                <Truck className="w-5 h-5" /> Flotas
+              <button type="button" onClick={() => setShowFleetMenu(true)} className="group bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs shrink-0 transition-colors">
+                <Truck className="w-4 h-4" /> Flotas
               </button>
               {auditMode && (
                 <>
-                  <button type="button" onClick={handlePurgeOldJobs} className="group bg-red-50 dark:bg-red-900/30 hover:bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800/50 px-4 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shrink-0 transition-colors">
-                    <Trash2 className="w-5 h-5" /> Limpiar DB
+                  <button type="button" onClick={handlePurgeOldJobs} className="group bg-red-50 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-950/50 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 transition-colors">
+                    <Trash2 className="w-4 h-4" /> Limpiar DB
                   </button>
 
-                  <button type="button" onClick={handlePurgeOrphanPhotos} className="group bg-sky-50 dark:bg-sky-900/30 hover:bg-sky-100 dark:bg-sky-900/40 text-sky-600 dark:text-sky-400 border border-sky-200 dark:border-sky-800/50 px-4 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shrink-0 transition-colors" title="Escanear y eliminar fotos en Storage de traslados eliminados">
-                    <HardDrive className="w-5 h-5" /> Fotos Huérfanas
+                  <button type="button" onClick={handlePurgeOrphanPhotos} className="group bg-blue-50 dark:bg-blue-950/30 hover:bg-blue-100 dark:hover:bg-blue-950/50 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800/60 px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 transition-colors" title="Escanear y eliminar fotos en Storage de traslados eliminados">
+                    <HardDrive className="w-4 h-4" /> Fotos Huérfanas
                   </button>
 
-                  <button type="button" onClick={handleBackupAllToDrive} className="group bg-emerald-50 dark:bg-emerald-900/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50 px-4 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shrink-0 transition-colors" title="Respaldar PDFs (>30 días) en Google Drive y luego limpiar la DB">
-                    <FolderUp className="w-5 h-5" /> Respaldar Drive
+                  <button type="button" onClick={handleBackupAllToDrive} className="group bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 transition-colors" title="Respaldar PDFs (>30 días) en Google Drive y luego limpiar la DB">
+                    <FolderUp className="w-4 h-4" /> Respaldar Drive
                   </button>
 
-                  <button type="button" onClick={handleDownloadAllZIP} className="group bg-blue-600 hover:bg-blue-700 text-white px-4 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 shrink-0 transition-colors">
-                    <FileDown className="w-5 h-5" /> ZIP
+                  <button type="button" onClick={handleDownloadAllZIP} className="group bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 transition-colors">
+                    <FileDown className="w-4 h-4" /> ZIP
                   </button>
                 </>
               )}
@@ -1925,21 +1968,179 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
             </div>
           )}
         </div>
-      ) : (
-        <div className="flex flex-col lg:flex-row gap-6 items-start w-full">
+      ) : viewMode === 'compact' ? (
+        (() => {
+          const getCompactInitials = (nameOrEmail) => {
+            const raw = String(nameOrEmail || '').trim();
+            if (!raw) return '??';
+            const clean = raw.includes('@') ? raw.split('@')[0].replace(/[._-]+/g, ' ') : raw;
+            const parts = clean.split(/\s+/).filter(Boolean);
+            return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : clean.slice(0, 2).toUpperCase();
+          };
 
-        {/* COLUMNA SOLICITUDES (NUEVO) */}
-        {requestedJobsList.length > 0 && (
-          <div className="w-full lg:flex-1 flex flex-col overflow-hidden border-2 border-amber-100 dark:border-amber-800/50 bg-amber-50 dark:bg-amber-900/30 rounded-xl shadow-sm">
-            <button onClick={() => setIsRequestedOpen(!isRequestedOpen)} className="w-full flex justify-between items-center p-4">
-              <div className="flex flex-col items-start">
-                <h3 className="font-extrabold text-amber-600 dark:text-amber-400 flex items-center gap-2"><CheckCircle className="w-5 h-5" /> Por Aprobar ({requestedJobsList.length})</h3>
-                {isRequestedOpen && requestedJobsList.length > 1 && <span className="text-[11px] font-bold text-amber-500/80 dark:text-amber-400/80 flex items-center gap-1 mt-1 lg:hidden">Desliza para ver más</span>}
+          const renderCompactSection = (title, icon, list, accentClass, badgeClass) => {
+            if (list.length === 0) return null;
+            return (
+              <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xs overflow-visible">
+                <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-900/80 rounded-t-lg">
+                  <h3 className={`text-xs font-bold uppercase tracking-wider flex items-center gap-2 ${accentClass}`}>
+                    {icon} {title}
+                  </h3>
+                  <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${badgeClass}`}>{list.length}</span>
+                </div>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {list.map(j => {
+                    const ident = getJobIdentifier(j);
+                    const { isRequested, isPending, isAccepted, step2Done, step3Done, step4Done } = analyzeJobStatus(j);
+                    const isExpanded = expandedCompactId === j.id;
+                    const drvObj = drivers?.find(d => d.email === j.acceptedByEmail) || j.assignedDrivers?.find(d => d.email === j.acceptedByEmail);
+                    const drvName = drvObj?.name || (j.acceptedByEmail ? j.acceptedByEmail.split('@')[0] : null);
+                    const isInTransit = j.phase === 'picked_up' || j.phase === 'departed_waypoint' || (j.tripType === 'revision' && step4Done);
+                    const phaseLabel = isRequested ? 'Por aprobar'
+                      : isPending ? 'Pendiente'
+                      : (j.tripType === 'revision' && step4Done) ? (j.prt_result === 'rechazado' ? 'PRT Rechazado' : 'PRT Aprobado')
+                      : (step3Done || j.phase === 'arrived_destination') ? (j.tripType === 'revision' ? 'En PRT' : 'En destino')
+                      : j.phase === 'arrived_waypoint' ? 'En parada'
+                      : (j.phase === 'departed_waypoint' || j.phase === 'picked_up' || step2Done) ? 'En ruta'
+                      : j.phase === 'arrived_pickup' ? 'En retiro'
+                      : 'Asignado';
+
+                    if (isExpanded) {
+                      return (
+                        <div key={j.id} className="p-3 bg-slate-50/70 dark:bg-slate-950/40">
+                          <div className="flex justify-between items-center mb-2">
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Vista detallada</span>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedCompactId(null)}
+                              className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
+                            >
+                              <ChevronUp className="w-3.5 h-3.5" /> Contraer
+                            </button>
+                          </div>
+                          {renderActiveJobCard(j)}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={j.id}
+                        onClick={() => setExpandedCompactId(j.id)}
+                        className={`relative px-3.5 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${j.isUrgent ? 'bg-red-50/30 dark:bg-red-950/15' : ''}`}
+                      >
+                        <div className={`absolute top-0 left-0 bottom-0 w-1 ${j.isUrgent ? 'bg-red-500' : (isRequested ? 'bg-slate-400' : (isPending ? 'bg-amber-500' : 'bg-blue-600'))}`}></div>
+
+                        <div className="flex items-center gap-2.5 min-w-0 sm:w-[34%] pl-1">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {j.isUrgent && (
+                                <span className="bg-red-600 text-white px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider">URG</span>
+                              )}
+                              {j.tripType === 'simple' ? (
+                                <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{j.description || 'Servicio'}</span>
+                              ) : (
+                                <>
+                                  <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 rounded shrink-0">{ident}</span>
+                                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">{j.brand} {j.model}</span>
+                                </>
+                              )}
+                            </div>
+                            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5 uppercase">{j.client || 'Sin cliente'}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1 pl-1 sm:pl-0 text-xs">
+                          <span className="font-semibold text-slate-700 dark:text-slate-200 uppercase truncate">{j.origin || '-'}</span>
+                          {(j.destination || j.tripType !== 'simple') && (
+                            <>
+                              <span className="text-slate-400 shrink-0">→</span>
+                              <span className="font-semibold text-blue-600 dark:text-blue-400 uppercase truncate">{j.tripType === 'revision' ? getRtFinalDestination(j) : (j.destination || '-')}</span>
+                            </>
+                          )}
+                          {j.tripType === 'revision' && (
+                            <span className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-700 dark:text-amber-400 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0">PRT</span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pl-1 sm:pl-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {isAccepted && drvName && (
+                              <span className="w-6 h-6 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/60 text-blue-700 dark:text-blue-300 text-[9px] font-bold flex items-center justify-center shrink-0" title={drvName}>
+                                {getCompactInitials(drvName)}
+                              </span>
+                            )}
+                            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider border ${isInTransit ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800/60' : (isPending ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700')}`}>
+                              {isInTransit && (
+                                <span className="relative flex h-1.5 w-1.5">
+                                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-blue-600"></span>
+                                </span>
+                              )}
+                              {phaseLabel}
+                            </span>
+                          </div>
+
+                          {j.scheduledTime && (
+                            <span className="text-[11px] font-mono font-semibold text-slate-500 dark:text-slate-400 shrink-0">{j.scheduledTime}</span>
+                          )}
+
+                          <div className="flex items-center gap-1">
+                            {isAdminView && (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); onEditJob(j); }}
+                                className="p-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors"
+                                title="Editar"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-              {isRequestedOpen ? <ChevronUp className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" /> : <ChevronDown className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />}
+            );
+          };
+
+          const hasAnyCompact = requestedJobsList.length > 0 || inProgressJobsList.length > 0 || pendingJobsList.length > 0;
+          return (
+            <div className="space-y-4">
+              {!hasAnyCompact ? (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-8 text-center shadow-xs">
+                  <Car className="w-9 h-9 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
+                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">No hay traslados activos</p>
+                  <p className="text-xs text-slate-400 mt-1">Los nuevos trabajos aparecerán aquí automáticamente.</p>
+                </div>
+              ) : (
+                <>
+                  {renderCompactSection('Por Aprobar', <CheckCircle className="w-4 h-4" />, requestedJobsList, 'text-amber-600 dark:text-amber-400', 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300')}
+                  {renderCompactSection('En Curso', <Navigation className="w-4 h-4 text-blue-600 dark:text-blue-400" />, inProgressJobsList, 'text-slate-800 dark:text-slate-200', 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300')}
+                  {renderCompactSection('Pendientes', <Clock className="w-4 h-4 text-amber-500" />, pendingJobsList, 'text-slate-800 dark:text-slate-200', 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300')}
+                </>
+              )}
+            </div>
+          );
+        })()
+      ) : (
+        <div className="flex flex-col lg:flex-row gap-5 items-start w-full">
+
+        {/* COLUMNA SOLICITUDES */}
+        {requestedJobsList.length > 0 && (
+          <div className="w-full lg:flex-1 flex flex-col overflow-hidden border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/20 rounded-lg shadow-xs">
+            <button onClick={() => setIsRequestedOpen(!isRequestedOpen)} className="w-full flex justify-between items-center p-3.5">
+              <div className="flex flex-col items-start">
+                <h3 className="text-sm font-bold text-amber-700 dark:text-amber-400 flex items-center gap-2"><CheckCircle className="w-4 h-4" /> Por Aprobar <span className="text-xs font-mono bg-amber-100 dark:bg-amber-900/50 px-2 py-0.5 rounded-full">{requestedJobsList.length}</span></h3>
+                {isRequestedOpen && requestedJobsList.length > 1 && <span className="text-[11px] font-medium text-amber-600/80 dark:text-amber-400/80 flex items-center gap-1 mt-1 lg:hidden">Desliza para ver más</span>}
+              </div>
+              {isRequestedOpen ? <ChevronUp className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" /> : <ChevronDown className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />}
             </button>
             {isRequestedOpen && (
-              <div className="flex overflow-x-auto snap-x snap-mandatory gap-4 px-4 pb-8 pt-2 -mx-4 lg:mx-0 lg:px-4 lg:flex-col lg:overflow-visible [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+              <div className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 px-3.5 pb-6 pt-1 -mx-3.5 lg:mx-0 lg:px-3.5 lg:flex-col lg:overflow-visible [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
                 {requestedJobsList.map(j => (
                   <div key={j.id} className="w-[calc(100vw-2rem)] sm:w-[350px] lg:w-full shrink-0 snap-center [&>div]:h-full">
                     {renderActiveJobCard(j)}
@@ -1952,15 +2153,15 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
 
         {/* COLUMNA EN CURSO */}
         <div className="w-full lg:flex-1 flex flex-col overflow-hidden">
-          <button onClick={() => setIsInProgressOpen(!isInProgressOpen)} className="w-full flex justify-between items-center p-4">
+          <button onClick={() => setIsInProgressOpen(!isInProgressOpen)} className="w-full flex justify-between items-center px-1 py-3">
             <div className="flex flex-col items-start">
-              <h3 className="font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-2"><Navigation className="w-5 h-5 text-blue-600 dark:text-blue-400" /> En Curso ({inProgressJobsList.length})</h3>
-              {isInProgressOpen && inProgressJobsList.length > 1 && <span className="text-[11px] font-bold text-blue-500/80 dark:text-blue-400/80 flex items-center gap-1 mt-1 lg:hidden">Desliza para ver más</span>}
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2"><Navigation className="w-4 h-4 text-blue-600 dark:text-blue-400" /> En Curso <span className="text-xs font-mono bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60 px-2 py-0.5 rounded-full">{inProgressJobsList.length}</span></h3>
+              {isInProgressOpen && inProgressJobsList.length > 1 && <span className="text-[11px] font-medium text-blue-500/80 dark:text-blue-400/80 flex items-center gap-1 mt-1 lg:hidden">Desliza para ver más</span>}
             </div>
-            {isInProgressOpen ? <ChevronUp className="w-5 h-5 shrink-0" /> : <ChevronDown className="w-5 h-5 shrink-0" />}
+            {isInProgressOpen ? <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" /> : <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />}
           </button>
           {isInProgressOpen && (
-            <div className="flex overflow-x-auto snap-x snap-mandatory gap-4 px-4 pb-8 pt-2 -mx-4 lg:mx-0 lg:px-4 lg:flex-col lg:overflow-visible [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+            <div className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 px-4 pb-6 pt-1 -mx-4 lg:mx-0 lg:px-0 lg:flex-col lg:overflow-visible [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
               {inProgressJobsList.map(j => (
                 <div key={j.id} className="w-[calc(100vw-2rem)] sm:w-[350px] lg:w-full shrink-0 snap-center [&>div]:h-full">
                   {renderActiveJobCard(j)}
@@ -1972,15 +2173,15 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
 
         {/* COLUMNA PENDIENTES */}
         <div className="w-full lg:flex-1 flex flex-col overflow-hidden">
-          <button onClick={() => setIsPendingOpen(!isPendingOpen)} className="w-full flex justify-between items-center p-4">
+          <button onClick={() => setIsPendingOpen(!isPendingOpen)} className="w-full flex justify-between items-center px-1 py-3">
             <div className="flex flex-col items-start">
-              <h3 className="font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-2"><Clock className="w-5 h-5 text-amber-500" /> Pendientes ({pendingJobsList.length})</h3>
-              {isPendingOpen && pendingJobsList.length > 1 && <span className="text-[11px] font-bold text-amber-500/80 flex items-center gap-1 mt-1 lg:hidden">Desliza para ver más</span>}
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2"><Clock className="w-4 h-4 text-amber-500" /> Pendientes <span className="text-xs font-mono bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 px-2 py-0.5 rounded-full">{pendingJobsList.length}</span></h3>
+              {isPendingOpen && pendingJobsList.length > 1 && <span className="text-[11px] font-medium text-amber-500/80 dark:text-amber-400/80 flex items-center gap-1 mt-1 lg:hidden">Desliza para ver más</span>}
             </div>
-            {isPendingOpen ? <ChevronUp className="w-5 h-5 shrink-0" /> : <ChevronDown className="w-5 h-5 shrink-0" />}
+            {isPendingOpen ? <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" /> : <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />}
           </button>
           {isPendingOpen && (
-            <div className="flex overflow-x-auto snap-x snap-mandatory gap-4 px-4 pb-8 pt-2 -mx-4 lg:mx-0 lg:px-4 lg:flex-col lg:overflow-visible [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+            <div className="flex overflow-x-auto snap-x snap-mandatory gap-3.5 px-4 pb-6 pt-1 -mx-4 lg:mx-0 lg:px-0 lg:flex-col lg:overflow-visible [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
               {pendingJobsList.map(j => (
                 <div key={j.id} className="w-[calc(100vw-2rem)] sm:w-[350px] lg:w-full shrink-0 snap-center [&>div]:h-full">
                   {renderActiveJobCard(j)}
@@ -1994,18 +2195,23 @@ export default function JobsList({ jobs, drivers, role, isEasyMode = false, onSt
       )}
 
       {!isEasyDriverView && (
-        <div className="mt-10">
-          <h3 className="font-extrabold text-slate-800 dark:text-slate-200 mb-4 border-b-2 border-slate-200/80 dark:border-slate-800/80 pb-2">Finalizados de Hoy ({todayHistoryJobs.length})</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">{todayHistoryJobs.map(j => renderHistoryJobCard(j))}</div>
+        <div className="mt-8">
+          <div className="flex items-center justify-between mb-3.5 border-b border-slate-200 dark:border-slate-800 pb-2">
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+              Finalizados de Hoy
+              <span className="text-xs font-mono bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 px-2 py-0.5 rounded-full">{todayHistoryJobs.length}</span>
+            </h3>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 mb-8">{todayHistoryJobs.map(j => renderHistoryJobCard(j))}</div>
         </div>
       )}
 
       {!isEasyDriverView && olderHistoryJobs.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden mb-8">
-          <div className="bg-slate-50 dark:bg-slate-900 p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center flex-wrap gap-3">
-            <div className="flex items-center gap-3">
-              <h4 className="text-xs font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">Historial Anterior</h4>
-              <span className="bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-400 text-[10px] font-black px-2 py-0.5 rounded-full">{olderHistoryJobs.length} registros</span>
+        <div className="bg-white dark:bg-slate-900 rounded-lg shadow-xs border border-slate-200 dark:border-slate-800 overflow-hidden mb-8">
+          <div className="bg-slate-50 dark:bg-slate-900/80 px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center flex-wrap gap-3">
+            <div className="flex items-center gap-2.5">
+              <h4 className="text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Historial Anterior</h4>
+              <span className="bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full">{olderHistoryJobs.length} registros</span>
             </div>
           </div>
           <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto">
