@@ -15,7 +15,7 @@ import { StepSignature } from './steps/StepSignature';
 
 import { doc, updateDoc, setDoc, addDoc, collection } from 'firebase/firestore';
 import { db } from '../../../firebase'; // Ajustar si es necesario
-import { isTruckCategory } from '../../../utils/helpers';
+import { hasSplitLateralPhotos } from '../../../utils/helpers';
 
 // Este es el componente que realmente usa el contexto
 const ChecklistInner = ({ openCamera }) => {
@@ -109,16 +109,16 @@ const ChecklistInner = ({ openCamera }) => {
     }
 
     // 3. Fotos del Vehículo
-    const isCamion = isTruckCategory(formData.vehicleType);
-    const lateralPoints = isCamion ? 4 : 2;
+    const hasSplitLaterals = hasSplitLateralPhotos(formData.vehicleType);
+    const lateralPoints = hasSplitLaterals ? 4 : 2;
     total += 2 + lateralPoints + 1 + 1; // Frente(1) + Atrás(1) + Laterales(2 o 4) + Interior(1) + Extra(1)
 
     // Frente y Atrás
     if (formData.photos?.front) earned += 1;
     if (formData.photos?.back) earned += 1;
 
-    // Laterales (Soporta cabina+carrocería para camiones o laterales estándar)
-    if (isCamion) {
+    // Laterales (Soporta cabina+carrocería para camiones/camionetas o laterales estándar)
+    if (hasSplitLaterals) {
       if (formData.photos?.left_cab || formData.photos?.left) earned += 1;
       if (formData.photos?.left_body || formData.photos?.left) earned += 1;
       if (formData.photos?.right_cab || formData.photos?.right) earned += 1;

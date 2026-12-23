@@ -82,6 +82,12 @@ export const isTruckCategory = (vehicleType) => {
   return TRUCK_CATEGORIES.has(norm);
 };
 
+/** Determina si la categoría requiere 2 fotos por costado (cabina + carrocería): camiones y camioneta. */
+export const hasSplitLateralPhotos = (vehicleType) => {
+  const norm = normalizeVehicleTypeSlug(vehicleType, '');
+  return norm === 'camioneta' || isTruckCategory(norm);
+};
+
 export const getVehicleIdentifierLabel = (val) => {
   const cleanVal = val || '';
   if (cleanVal.length === 17) return `VIN: ${cleanVal}`;

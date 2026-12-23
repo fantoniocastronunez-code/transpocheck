@@ -1,6 +1,6 @@
 import { Search, X, Camera, CheckCircle } from 'lucide-react';
 import { useChecklist } from '../ChecklistContext';
-import { isTruckCategory } from '../../../../utils/helpers';
+import { hasSplitLateralPhotos } from '../../../../utils/helpers';
 
 export const VehicleCroquis = ({ handlePhotoClick }) => {
   const { formData, setF, setFormData, saveDraftToIndexedDB, persistStoragePhoto } = useChecklist();
@@ -30,7 +30,7 @@ export const VehicleCroquis = ({ handlePhotoClick }) => {
                      formData.zoomZone === 'bl' ? 'scale-[1.8] origin-bottom-left z-50' :
                       'scale-[1.8] origin-bottom-right z-50'
             }`}
-          style={{ height: isTruckCategory(formData.vehicleType) || formData.vehicleType === 'furgon_grande' || formData.vehicleType === 'carro_arrastre' || formData.vehicleType === 'maquinaria' ? '260px' : '220px' }}
+          style={{ height: hasSplitLateralPhotos(formData.vehicleType) || formData.vehicleType === 'furgon_grande' || formData.vehicleType === 'carro_arrastre' || formData.vehicleType === 'maquinaria' ? '260px' : '220px' }}
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const x = ((e.clientX - rect.left) / rect.width) * 100;
@@ -382,7 +382,7 @@ export const VehicleCroquis = ({ handlePhotoClick }) => {
                 )}
               </button>
 
-              {isTruckCategory(formData.vehicleType) ? (
+              {hasSplitLateralPhotos(formData.vehicleType) ? (
                 <>
                   <button type="button" onClick={(e) => { e.stopPropagation(); handlePhotoClick('left_cab', 'LAT. CABINA (PILOTO)'); }} 
                     className={`absolute top-[20%] -left-20 sm:-left-24 -translate-y-1/2 w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 flex flex-col items-center justify-center cursor-pointer shadow-xs overflow-hidden bg-white dark:bg-slate-900 transition-colors z-20 ${formData.photos.left_cab ? 'border-emerald-500' : 'border-dashed border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
