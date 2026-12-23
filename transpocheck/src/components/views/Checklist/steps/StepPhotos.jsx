@@ -1,8 +1,8 @@
 import React from 'react';
-import { Camera, CheckCircle, RotateCw } from 'lucide-react';
+import { Camera, CheckCircle, RotateCw, X, AlertTriangle } from 'lucide-react';
 import { useChecklist } from '../ChecklistContext';
 import { VehicleCroquis } from '../components/VehicleCroquis';
-import { resizeImage, rotateImage90Degrees } from '../../../../utils/helpers';
+import { resizeImage, rotateImage90Degrees, hasSplitLateralPhotos } from '../../../../utils/helpers';
 
 export const StepPhotos = ({ openCamera }) => {
   const { job, formData, setF, setFormData, uploadImageToStorage, showAlert, saveDraftToIndexedDB, persistStoragePhoto } = useChecklist();
@@ -165,11 +165,81 @@ export const StepPhotos = ({ openCamera }) => {
   }, [setFormData, openCamera, job, uploadImageToStorage]);
 
 
+  const isSplitLaterals = hasSplitLateralPhotos(formData.vehicleType);
+  const corePhotoSlots = isSplitLaterals
+    ? [
+        { id: 'front', label: 'FRENTE' },
+        { id: 'left_cab', label: 'LAT. CABINA (PILOTO)' },
+        { id: 'left_body', label: 'LAT. CARROC. (PILOTO)' },
+        { id: 'back', label: 'ATRÁS' },
+        { id: 'right_body', label: 'LAT. CARROC. (COPILOTO)' },
+        { id: 'right_cab', label: 'LAT. CABINA (COPILOTO)' },
+        { id: 'interior_front', label: 'INT. ADELANTE' }
+      ]
+    : [
+        { id: 'front', label: 'FRENTE' },
+        { id: 'left', label: 'LATERAL PILOTO' },
+        { id: 'back', label: 'ATRÁS' },
+        { id: 'right', label: 'LATERAL COPILOTO' },
+        { id: 'interior_front', label: 'INT. ADELANTE' }
+      ];
+
+  const takenCoreCount = corePhotoSlots.filter(s => Boolean(formData.photos?.[s.id])).length;
+  const nextMissingSlot = corePhotoSlots.find(s => !formData.photos?.[s.id]);
+  const detailPins = formData.detailPins || [];
+
+  const handleRemoveDetailPin = (pinId) => {
+    setFormData(prev => {
+      const updated = {
+        ...prev,
+        photos: { ...(prev.photos || {}), [pinId]: false },
+        detailPins: (prev.detailPins || []).filter(p => p.id !== pinId)
+      };
+      if (saveDraftToIndexedDB) saveDraftToIndexedDB(updated);
+      return updated;
+    });
+    if (persistStoragePhoto) persistStoragePhoto('photos', pinId, false);
+  };
+
   return (
-    <div className="space-y-4 animate-in fade-in duration-150 pt-3">
-      
+    <div className="space-y-4 animate-in fade-in duration-150 pt-3 pb-4">
+
+      {/* Barra de progreso de fotos + Captura rápida guiada */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 shadow-xs space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-800 dark:text-slate-100 uppercase tracking-wider">
+              Fotos Base del Vehículo
+            </p>
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {takenCoreCount} de {corePhotoSlots.length} tomadas{detailPins.length > 0 ? ` · ${detailPins.length} daño${detailPins.length > 1 ? 's' : ''}` : ''}
+            </p>
+          </div>
+          {nextMissingSlot ? (
+            <button
+              type="button"
+              onClick={() => handlePhotoClick(nextMissingSlot.id, nextMissingSlot.label)}
+              className="shrink-0 bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span className="truncate max-w-[130px]">{nextMissingSlot.label}</span>
+            </button>
+          ) : (
+            <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+              <CheckCircle className="w-3.5 h-3.5" /> Completas
+            </span>
+          )}
+        </div>
+        <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${takenCoreCount === corePhotoSlots.length ? 'bg-emerald-500' : 'bg-blue-600'}`}
+            style={{ width: `${Math.round((takenCoreCount / corePhotoSlots.length) * 100)}%` }}
+          />
+        </div>
+      </div>
+
       {/* Vehiculo Sucio Checkbox */}
-      <div className="border-b border-slate-200 dark:border-slate-800 pb-4 mb-2">
+      <div>
         <label className="flex items-start gap-3 cursor-pointer group bg-amber-50 dark:bg-amber-950/30 p-3 rounded-lg border border-amber-200 dark:border-amber-800/50 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 transition-colors">
           <div className="relative flex items-center justify-center mt-0.5">
             <input 
@@ -188,14 +258,14 @@ export const StepPhotos = ({ openCamera }) => {
       </div>
 
       {/* Header y Selector de Vehículo */}
-      <div className="flex flex-col gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 mb-2">
-        <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 shadow-xs">
+        <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider shrink-0">
           Croquis Pericial de Daños
         </h3>
         <select 
           value={formData.vehicleType || 'auto'} 
           onChange={e => setF('vehicleType', e.target.value)} 
-          className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold p-2.5 rounded-lg outline-none text-slate-800 dark:text-slate-200 cursor-pointer w-full focus:border-sky-600 transition-colors"
+          className="bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs font-semibold px-3 py-2 rounded-lg outline-none text-slate-800 dark:text-slate-200 cursor-pointer sm:w-52 focus:border-blue-600 transition-colors"
         >
           <option value="auto">Auto / SUV</option>
           <option value="camioneta">Camioneta</option>
@@ -212,12 +282,55 @@ export const StepPhotos = ({ openCamera }) => {
       </div>
 
       {/* Contenedor Interactivo Principal */}
-      <div className="relative w-full max-w-[360px] mx-auto mt-4 mb-0 flex justify-center items-center">
+      <div className="relative w-full max-w-[360px] mx-auto mt-2 mb-0 flex justify-center items-center">
         
         {/* El Croquis Extraído */}
         <VehicleCroquis handlePhotoClick={handlePhotoClick} />
 
       </div>
+
+      {/* Tira resumen de pines de daño marcados */}
+      {detailPins.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900/50 rounded-lg p-3 shadow-xs">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-bold text-red-700 dark:text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5" /> Daños Marcados ({detailPins.length})
+            </span>
+            <span className="text-[10px] text-slate-400">Toca una foto para ampliar</span>
+          </div>
+          <div className="flex gap-2.5 overflow-x-auto pb-1">
+            {detailPins.map((pin, idx) => {
+              const src = formData.photos?.[pin.id];
+              return (
+                <div key={pin.id} className="relative w-16 h-16 rounded-lg border border-red-200 dark:border-red-800/60 bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handlePhotoClick(pin.id, `Detalle Daño #${idx + 1}`, true)}
+                    className="w-full h-full flex items-center justify-center cursor-pointer"
+                  >
+                    {src ? (
+                      <img src={src} alt={`Daño ${idx + 1}`} className="w-full h-full object-cover" />
+                    ) : (
+                      <Camera className="w-4 h-4 text-slate-400" />
+                    )}
+                    <span className="absolute bottom-0 inset-x-0 bg-slate-950/75 text-white text-[9px] font-mono font-bold text-center py-0.5">
+                      #{idx + 1}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); handleRemoveDetailPin(pin.id); }}
+                    className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-red-600 text-white flex items-center justify-center hover:bg-red-700"
+                    title="Eliminar daño"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Otras Fotos (Extras) */}
       <div className="grid grid-cols-2 gap-3 mt-0 pt-4 border-t border-slate-200 dark:border-slate-800">

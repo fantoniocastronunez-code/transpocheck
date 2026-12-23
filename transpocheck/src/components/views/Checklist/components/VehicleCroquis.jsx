@@ -360,89 +360,58 @@ export const VehicleCroquis = ({ handlePhotoClick }) => {
           ))}
 
           {/* Botones de fotos generales (ocultos al hacer zoom) */}
-          {!formData.zoomZone && (
-            <>
-              {/* Botón FRENTE (Arriba al centro) */}
-              <button type="button" onClick={(e) => { e.stopPropagation(); handlePhotoClick('front', 'FRENTE'); }} 
-                className={`absolute -top-20 sm:-top-24 left-1/2 -translate-x-1/2 w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 flex flex-col items-center justify-center cursor-pointer shadow-xs overflow-hidden bg-white dark:bg-slate-900 transition-colors z-20 ${formData.photos.front ? 'border-emerald-500' : 'border-dashed border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
-                {formData.photos.front ? (
-                  <><img src={formData.photos.front} className="absolute inset-0 w-full h-full object-cover opacity-70" alt="" /><CheckCircle className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-600 relative z-10 bg-white dark:bg-slate-900 rounded-full" /></>
+          {!formData.zoomZone && (() => {
+            const renderSlot = (id, fullLabel, shortLabel, posClass) => {
+              const photoUrl = formData.photos?.[id];
+              return (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); handlePhotoClick(id, fullLabel); }}
+                  className={`absolute ${posClass} w-16 h-16 sm:w-20 sm:h-20 rounded-lg border flex flex-col items-center justify-center cursor-pointer shadow-xs overflow-hidden bg-white dark:bg-slate-900 transition-colors z-20 ${photoUrl ? 'border-emerald-500 ring-1 ring-emerald-500/30' : 'border-dashed border-slate-300 dark:border-slate-600 hover:border-blue-500 hover:bg-blue-50/40 dark:hover:bg-slate-800'}`}
+                >
+                  {photoUrl ? (
+                    <>
+                      <img src={photoUrl} className="absolute inset-0 w-full h-full object-cover" alt={fullLabel} />
+                      <div className="absolute top-1 right-1 z-10 w-4 h-4 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+                        <CheckCircle className="w-3 h-3" />
+                      </div>
+                      <span className="absolute inset-x-0 bottom-0 z-10 bg-slate-950/75 text-white text-[7px] sm:text-[8px] font-bold uppercase tracking-wide py-0.5 px-1 truncate text-center leading-tight">
+                        {shortLabel}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="w-4 h-4 sm:w-5 sm:h-5 text-slate-400 mb-0.5" />
+                      <span className="text-[7px] sm:text-[8px] font-bold text-slate-600 dark:text-slate-300 tracking-wide text-center leading-tight px-1">
+                        {shortLabel}
+                      </span>
+                    </>
+                  )}
+                </button>
+              );
+            };
+
+            return (
+              <>
+                {renderSlot('front', 'FRENTE', 'FRENTE', '-top-20 sm:-top-24 left-1/2 -translate-x-1/2')}
+                {renderSlot('back', 'ATRÁS', 'ATRÁS', '-bottom-20 sm:-bottom-24 left-1/2 -translate-x-1/2')}
+
+                {hasSplitLateralPhotos(formData.vehicleType) ? (
+                  <>
+                    {renderSlot('left_cab', 'LAT. CABINA (PILOTO)', 'CAB. PILOTO', 'top-[20%] -left-20 sm:-left-24 -translate-y-1/2')}
+                    {renderSlot('left_body', 'LAT. CARROC. (PILOTO)', 'CARR. PILOTO', 'top-[80%] -left-20 sm:-left-24 -translate-y-1/2')}
+                    {renderSlot('right_cab', 'LAT. CABINA (COPILOTO)', 'CAB. COPIL.', 'top-[20%] -right-20 sm:-right-24 -translate-y-1/2')}
+                    {renderSlot('right_body', 'LAT. CARROC. (COPILOTO)', 'CARR. COPIL.', 'top-[80%] -right-20 sm:-right-24 -translate-y-1/2')}
+                  </>
                 ) : (
-                  <><Camera className="w-5 h-5 text-slate-400 mb-0.5" /><span className="text-[8px] sm:text-[9px] font-bold text-slate-500 dark:text-slate-400 tracking-wider">FRENTE</span></>
+                  <>
+                    {renderSlot('left', 'LATERAL PILOTO', 'LAT. PILOTO', 'top-1/2 -left-20 sm:-left-24 -translate-y-1/2')}
+                    {renderSlot('right', 'LATERAL COPILOTO', 'LAT. COPIL.', 'top-1/2 -right-20 sm:-right-24 -translate-y-1/2')}
+                  </>
                 )}
-              </button>
-
-              {/* Botón ATRÁS (Abajo al centro) */}
-              <button type="button" onClick={(e) => { e.stopPropagation(); handlePhotoClick('back', 'ATRÁS'); }} 
-                className={`absolute -bottom-20 sm:-bottom-24 left-1/2 -translate-x-1/2 w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 flex flex-col items-center justify-center cursor-pointer shadow-xs overflow-hidden bg-white dark:bg-slate-900 transition-colors z-20 ${formData.photos.back ? 'border-emerald-500' : 'border-dashed border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
-                {formData.photos.back ? (
-                  <><img src={formData.photos.back} className="absolute inset-0 w-full h-full object-cover opacity-70" alt="" /><CheckCircle className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-600 relative z-10 bg-white dark:bg-slate-900 rounded-full" /></>
-                ) : (
-                  <><Camera className="w-5 h-5 text-slate-400 mb-0.5" /><span className="text-[8px] sm:text-[9px] font-bold text-slate-500 dark:text-slate-400 tracking-wider">ATRÁS</span></>
-                )}
-              </button>
-
-              {hasSplitLateralPhotos(formData.vehicleType) ? (
-                <>
-                  <button type="button" onClick={(e) => { e.stopPropagation(); handlePhotoClick('left_cab', 'LAT. CABINA (PILOTO)'); }} 
-                    className={`absolute top-[20%] -left-20 sm:-left-24 -translate-y-1/2 w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 flex flex-col items-center justify-center cursor-pointer shadow-xs overflow-hidden bg-white dark:bg-slate-900 transition-colors z-20 ${formData.photos.left_cab ? 'border-emerald-500' : 'border-dashed border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
-                    {formData.photos.left_cab ? (
-                      <><img src={formData.photos.left_cab} className="absolute inset-0 w-full h-full object-cover opacity-70" alt="" /><CheckCircle className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-600 relative z-10 bg-white dark:bg-slate-900 rounded-full" /></>
-                    ) : (
-                      <><Camera className="w-5 h-5 text-slate-400 mb-0.5" /><span className="text-[6px] sm:text-[7px] font-bold text-slate-500 dark:text-slate-400 tracking-wider text-center leading-tight">LAT. CABINA<br/>(PILOTO)</span></>
-                    )}
-                  </button>
-                  <button type="button" onClick={(e) => { e.stopPropagation(); handlePhotoClick('left_body', 'LAT. CARROC. (PILOTO)'); }} 
-                    className={`absolute top-[80%] -left-20 sm:-left-24 -translate-y-1/2 w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 flex flex-col items-center justify-center cursor-pointer shadow-xs overflow-hidden bg-white dark:bg-slate-900 transition-colors z-20 ${formData.photos.left_body ? 'border-emerald-500' : 'border-dashed border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
-                    {formData.photos.left_body ? (
-                      <><img src={formData.photos.left_body} className="absolute inset-0 w-full h-full object-cover opacity-70" alt="" /><CheckCircle className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-600 relative z-10 bg-white dark:bg-slate-900 rounded-full" /></>
-                    ) : (
-                      <><Camera className="w-5 h-5 text-slate-400 mb-0.5" /><span className="text-[6px] sm:text-[7px] font-bold text-slate-500 dark:text-slate-400 tracking-wider text-center leading-tight">LAT. CARROC.<br/>(PILOTO)</span></>
-                    )}
-                  </button>
-
-                  <button type="button" onClick={(e) => { e.stopPropagation(); handlePhotoClick('right_cab', 'LAT. CABINA (COPILOTO)'); }} 
-                    className={`absolute top-[20%] -right-20 sm:-right-24 -translate-y-1/2 w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 flex flex-col items-center justify-center cursor-pointer shadow-xs overflow-hidden bg-white dark:bg-slate-900 transition-colors z-20 ${formData.photos.right_cab ? 'border-emerald-500' : 'border-dashed border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
-                    {formData.photos.right_cab ? (
-                      <><img src={formData.photos.right_cab} className="absolute inset-0 w-full h-full object-cover opacity-70" alt="" /><CheckCircle className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-600 relative z-10 bg-white dark:bg-slate-900 rounded-full" /></>
-                    ) : (
-                      <><Camera className="w-5 h-5 text-slate-400 mb-0.5" /><span className="text-[6px] sm:text-[7px] font-bold text-slate-500 dark:text-slate-400 tracking-wider text-center leading-tight">LAT. CABINA<br/>(COPILOTO)</span></>
-                    )}
-                  </button>
-                  <button type="button" onClick={(e) => { e.stopPropagation(); handlePhotoClick('right_body', 'LAT. CARROC. (COPILOTO)'); }} 
-                    className={`absolute top-[80%] -right-20 sm:-right-24 -translate-y-1/2 w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 flex flex-col items-center justify-center cursor-pointer shadow-xs overflow-hidden bg-white dark:bg-slate-900 transition-colors z-20 ${formData.photos.right_body ? 'border-emerald-500' : 'border-dashed border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
-                    {formData.photos.right_body ? (
-                      <><img src={formData.photos.right_body} className="absolute inset-0 w-full h-full object-cover opacity-70" alt="" /><CheckCircle className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-600 relative z-10 bg-white dark:bg-slate-900 rounded-full" /></>
-                    ) : (
-                      <><Camera className="w-5 h-5 text-slate-400 mb-0.5" /><span className="text-[6px] sm:text-[7px] font-bold text-slate-500 dark:text-slate-400 tracking-wider text-center leading-tight">LAT. CARROC.<br/>(COPILOTO)</span></>
-                    )}
-                  </button>
-                </>
-              ) : (
-                <>
-                  {/* Botón LATERAL PILOTO (Izquierda) */}
-                  <button type="button" onClick={(e) => { e.stopPropagation(); handlePhotoClick('left', 'LATERAL PILOTO'); }} 
-                    className={`absolute top-1/2 -left-20 sm:-left-24 -translate-y-1/2 w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 flex flex-col items-center justify-center cursor-pointer shadow-xs overflow-hidden bg-white dark:bg-slate-900 transition-colors z-20 ${formData.photos.left ? 'border-emerald-500' : 'border-dashed border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
-                    {formData.photos.left ? (
-                      <><img src={formData.photos.left} className="absolute inset-0 w-full h-full object-cover opacity-70" alt="" /><CheckCircle className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-600 relative z-10 bg-white dark:bg-slate-900 rounded-full" /></>
-                    ) : (
-                      <><Camera className="w-5 h-5 text-slate-400 mb-0.5" /><span className="text-[7px] sm:text-[8px] font-bold text-slate-500 dark:text-slate-400 tracking-wider text-center leading-tight">LAT.<br/>PILOTO</span></>
-                    )}
-                  </button>
-
-                  {/* Botón LATERAL COPILOTO (Derecha) */}
-                  <button type="button" onClick={(e) => { e.stopPropagation(); handlePhotoClick('right', 'LATERAL COPILOTO'); }} 
-                    className={`absolute top-1/2 -right-20 sm:-right-24 -translate-y-1/2 w-16 h-16 sm:w-20 sm:h-20 rounded-xl border-2 flex flex-col items-center justify-center cursor-pointer shadow-xs overflow-hidden bg-white dark:bg-slate-900 transition-colors z-20 ${formData.photos.right ? 'border-emerald-500' : 'border-dashed border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
-                    {formData.photos.right ? (
-                      <><img src={formData.photos.right} className="absolute inset-0 w-full h-full object-cover opacity-70" alt="" /><CheckCircle className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-600 relative z-10 bg-white dark:bg-slate-900 rounded-full" /></>
-                    ) : (
-                      <><Camera className="w-5 h-5 text-slate-400 mb-0.5" /><span className="text-[7px] sm:text-[8px] font-bold text-slate-500 dark:text-slate-400 tracking-wider text-center leading-tight">LAT.<br/>COPILOTO</span></>
-                    )}
-                  </button>
-                </>
-              )}
-            </>
-          )}
+              </>
+            );
+          })()}
 
         </div>
       </div>

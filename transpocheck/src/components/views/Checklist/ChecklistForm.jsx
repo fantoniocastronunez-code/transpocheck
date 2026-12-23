@@ -416,56 +416,61 @@ const ChecklistInner = ({ openCamera }) => {
   return (
     <div className="fixed inset-0 bg-slate-50 dark:bg-slate-950 z-50 flex flex-col h-[100dvh] overflow-hidden animate-in slide-in-from-bottom-full duration-200">
 
-      {/* HEADER PRINCIPAL */}
-      <div className="safe-top-header flex justify-between items-center bg-white dark:bg-slate-900 px-4 pb-3 sm:pb-4 shadow-xs relative z-50 border-b border-slate-200 dark:border-slate-800 shrink-0">
-        <button
-          type="button"
-          onClick={handleExitChecklist}
-          className="text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 bg-slate-100 dark:bg-slate-800 p-2 sm:p-2.5 rounded-lg transition-colors border border-slate-200 dark:border-slate-700 active:scale-95 cursor-pointer"
-          title="Volver a los traslados"
-        >
-          <ArrowLeft className="w-5 h-5 sm:w-6 sm:h-6" />
-        </button>
+      {/* HEADER PRINCIPAL + PROGRESO INTEGRADO */}
+      <div className="safe-top-header bg-white dark:bg-slate-900 shadow-xs relative z-50 border-b border-slate-200 dark:border-slate-800 shrink-0">
+        <div className="max-w-2xl mx-auto px-4 pb-3 flex justify-between items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExitChecklist}
+            className="text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 bg-slate-100 dark:bg-slate-800 p-2 rounded-lg transition-colors border border-slate-200 dark:border-slate-700 active:scale-95 cursor-pointer shrink-0"
+            title="Volver a los traslados"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
 
-        <div className="text-center flex-1 mx-2 overflow-hidden">
-          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
-            {isEasyMode ? 'Subir Fotos' : (isQuick ? 'Checklist Rápido' : 'Checklist Digital')}
-          </h2>
-          {!isQuick && (
-            <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate font-mono">
-              {job?.plate || job?.vin || 'Vehículo'} • {job?.client || 'Cliente'}
-            </p>
+          <div className="text-center flex-1 min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate leading-tight">
+              {isEasyMode ? 'Subir Fotos' : (isQuick ? 'Checklist Rápido' : 'Checklist Digital')}
+            </h2>
+            {!isQuick && (
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate font-mono mt-0.5">
+                {job?.plate || job?.vin || 'Vehículo'} • {job?.client || 'Cliente'}
+              </p>
+            )}
+          </div>
+
+          {!isSimple && !isEasyMode ? (
+            <div className={`shrink-0 px-2.5 py-1 rounded-md border text-xs font-mono font-bold ${calculateProgress() >= 100 ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60' : 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800/60'}`}>
+              {calculateProgress()}%
+            </div>
+          ) : (
+            <div className="w-9 shrink-0" />
           )}
         </div>
 
-      </div>
-
-      {/* BARRA DE PROGRESO */}
-      {!isSimple && !isEasyMode && (
-        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0">
-          <div className="flex justify-between items-center mb-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Progreso del Checklist</span>
-            <span className="text-[10px] font-bold font-mono text-sky-600 dark:text-sky-400">{calculateProgress()}% Completado</span>
-          </div>
-          <div className="w-full bg-slate-200 dark:bg-slate-800 rounded-full h-1.5 overflow-hidden">
+        {/* Línea fina de progreso integrada al borde inferior */}
+        {!isSimple && !isEasyMode && (
+          <div className="w-full bg-slate-100 dark:bg-slate-800 h-0.5 overflow-hidden">
             <div
-              className="bg-sky-600 h-1.5 rounded-full transition-all duration-300 ease-out"
+              className={`h-full transition-all duration-300 ease-out ${calculateProgress() >= 100 ? 'bg-emerald-500' : 'bg-blue-600'}`}
               style={{ width: `${calculateProgress()}%` }}
-            ></div>
+            />
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {!isEasyMode && <TabsHeader />}
 
       {/* CONTENIDO DESLIZABLE */}
-      <div className={`flex-1 overflow-y-auto scroll-smooth ${isEasyMode ? 'pb-[calc(7rem+env(safe-area-inset-bottom,0px))]' : 'pb-[calc(11rem+env(safe-area-inset-bottom,0px))]'}`}>
+      <div className="flex-1 overflow-y-auto scroll-smooth pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))]">
         {isEasyMode ? (
           <EasyModePhotosView openCamera={openCamera} />
         ) : isSimple ? (
-          <FastTrackView openCamera={openCamera} />
+          <div className="max-w-2xl mx-auto">
+            <FastTrackView openCamera={openCamera} />
+          </div>
         ) : (
-          <div className="px-4 animate-in fade-in duration-150">
+          <div className="max-w-2xl mx-auto px-4 animate-in fade-in duration-150">
             {step === 1 && <StepData />}
             {step === 2 && <StepDocs openCamera={openCamera} />}
             {step === 3 && <StepNotes />}
@@ -475,51 +480,86 @@ const ChecklistInner = ({ openCamera }) => {
         )}
       </div>
 
-      {/* BARRA INFERIOR (NAVEGACIÓN Y GUARDAR) */}
-      <div className="safe-bottom-bar absolute bottom-0 left-0 right-0 p-4 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 z-50 flex flex-col gap-2.5">
-
-        {!isEasyMode && (
-          <div className="flex gap-2.5">
+      {/* BARRA INFERIOR INTELIGENTE DE 1 FILA */}
+      <div className="safe-bottom-bar absolute bottom-0 left-0 right-0 px-4 py-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 z-50">
+        <div className="max-w-2xl mx-auto flex items-center gap-2">
+          {isEasyMode ? (
             <button
-              onClick={() => setStep(Math.max(1, step - 1))}
-              disabled={step === 1 || isSubmitting}
-              className={`flex-1 font-bold py-2.5 rounded-lg border flex items-center justify-center gap-2 uppercase tracking-wider text-xs sm:text-sm transition-colors ${step === 1 || isSubmitting
-                ? 'border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/50 text-slate-400 dark:text-slate-600 cursor-not-allowed'
-                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+              type="button"
+              onClick={handlePreSubmit}
+              disabled={isSubmitting}
+              className={`w-full min-h-[48px] font-bold py-3 rounded-lg flex items-center justify-center gap-2 uppercase tracking-wider text-xs sm:text-sm transition-colors cursor-pointer ${isSubmitting
+                ? 'bg-slate-300 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                : 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
                 }`}
             >
-              <ArrowLeft className="w-4 h-4" /> Atrás
+              {isSubmitting ? (
+                <><Loader2 className="w-4 h-4 animate-spin" /> {processingAction || 'Guardando...'}</>
+              ) : (
+                <><CheckCircle className="w-4 h-4" /> Enviar Fotos</>
+              )}
             </button>
-            <button
-              onClick={() => setStep(Math.min(isSimple ? 3 : 5, step + 1))}
-              disabled={step === (isSimple ? 3 : 5) || isSubmitting}
-              className={`flex-1 font-bold py-2.5 rounded-lg border flex items-center justify-center gap-2 uppercase tracking-wider text-xs sm:text-sm transition-colors ${step === (isSimple ? 3 : 5) || isSubmitting
-                ? 'border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/50 text-slate-400 dark:text-slate-600 cursor-not-allowed'
-                : 'border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-900/40'
-                }`}
-            >
-              Siguiente <ArrowLeft className="w-4 h-4 rotate-180" />
-            </button>
-          </div>
-        )}
+          ) : (() => {
+            const maxStep = isSimple ? 3 : 5;
+            const isLastStep = step === maxStep;
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setStep(Math.max(1, step - 1))}
+                  disabled={step === 1 || isSubmitting}
+                  className={`min-h-[46px] px-3.5 sm:px-4 font-semibold rounded-lg border flex items-center justify-center gap-1.5 text-xs sm:text-sm transition-colors shrink-0 ${step === 1 || isSubmitting
+                    ? 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-slate-400 dark:text-slate-600 cursor-not-allowed'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer'
+                    }`}
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span className="hidden xs:inline sm:inline">Atrás</span>
+                </button>
 
-        <button
-          type="button"
-          onClick={handlePreSubmit}
-          disabled={isSubmitting}
-          className={`w-full min-h-[52px] font-bold py-3.5 rounded-xl flex items-center justify-center gap-2 uppercase tracking-wider text-xs sm:text-sm transition-colors cursor-pointer ${isSubmitting
-            ? 'bg-slate-300 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
-            : (isEasyMode ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm' : 'bg-sky-600 hover:bg-sky-700 text-white shadow-xs')
-            }`}
-        >
-          {isSubmitting ? (
-            <><Loader2 className="w-5 h-5 animate-spin" /> {processingAction || 'Guardando...'}</>
-          ) : isEasyMode ? (
-            <><CheckCircle className="w-5 h-5" /> Enviar Fotos</>
-          ) : (
-            <><Save className="w-5 h-5" /> Finalizar y Guardar Acta</>
-          )}
-        </button>
+                {!isLastStep && (
+                  <button
+                    type="button"
+                    onClick={handlePreSubmit}
+                    disabled={isSubmitting}
+                    title="Guardar y finalizar acta ahora"
+                    className="min-h-[46px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                    <span className="hidden sm:inline">Guardar</span>
+                  </button>
+                )}
+
+                {isLastStep ? (
+                  <button
+                    type="button"
+                    onClick={handlePreSubmit}
+                    disabled={isSubmitting}
+                    className={`flex-1 min-h-[46px] font-bold px-4 rounded-lg flex items-center justify-center gap-2 uppercase tracking-wider text-xs sm:text-sm transition-colors cursor-pointer ${isSubmitting
+                      ? 'bg-slate-300 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                      }`}
+                  >
+                    {isSubmitting ? (
+                      <><Loader2 className="w-4 h-4 animate-spin" /> {processingAction || 'Guardando...'}</>
+                    ) : (
+                      <><Save className="w-4 h-4" /> Finalizar y Guardar Acta</>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setStep(Math.min(maxStep, step + 1))}
+                    disabled={isSubmitting}
+                    className="flex-1 min-h-[46px] font-bold px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center gap-2 uppercase tracking-wider text-xs sm:text-sm transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    Siguiente <ArrowLeft className="w-4 h-4 rotate-180" />
+                  </button>
+                )}
+              </>
+            );
+          })()}
+        </div>
       </div>
 
       {/* Overlay de Carga Principal */}
